@@ -460,7 +460,7 @@ function loadGeo(){
 const GS=loadGeo();
 const saveGeo=()=>{try{localStorage.setItem(KEY,JSON.stringify(GS));}catch(e){}};
 const carOwned=()=>!!GS.car;
-const PRICE=800;
+const PRICE=20000;
 
 // ---------- 14. 拡大縮小と操作パネル ----------
 let zoom=Math.max(0.6,Math.min(8,Number(GS.zoom)||1));
