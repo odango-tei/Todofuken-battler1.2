@@ -1,9 +1,10 @@
 # ghx-build.py — 設計書「全部取り入れ」レイヤーのビルド（冪等）
 #
 # 以下の3つを work/ の展開物に適用し、ghpack.py repack で本体へ再格納する。
-#   1. gas2-code-5 の WS（ワールド縮尺）を面積比10倍（√10）に変更
+#   1. gas2-code-5 の WS（ワールド縮尺）を面積比100倍（√100=10）に変更
 #   2. extras の ghShinkansen board() 冒頭に新幹線の運賃ゲートを注入（設計書§6）
-#   3. tools/ghx-ext.js を extras の末尾に追記（マーカー /*GHX-EXT-V2*/ で冪等管理）
+#   3. tools/ghx-ext.js と tools/ghx-geo.js を extras の末尾に追記
+#      （マーカー /*GHX-EXT-V2*/ で冪等管理）
 #
 # 使い方: python3 tools/ghx-build.py [--no-repack]
 import io, os, subprocess, sys
@@ -20,18 +21,23 @@ def wr(p, s): io.open(p, 'w', encoding='utf-8').write(s)
 p5 = os.path.join(WORK, 'gas2-code-5')
 s = rd(p5)
 WS_OLD = 'const WS=3.5;'
-WS_BUG = 'const WS=3.5*Math.SQRT10;'    # 誤（NaN）: 過去ビルドが書き込んだ状態
-WS_NEW = 'const WS=3.5*Math.sqrt(10);'  # 正: 面積比10倍（線形√10）
+WS_BUG = 'const WS=3.5*Math.SQRT10;'        # 誤（NaN）: 過去ビルドが書き込んだ状態
+WS_10X = 'const WS=3.5*Math.sqrt(10);'      # 面積比10倍（旧ビルド）
+WS_NEW = 'const WS=3.5*Math.sqrt(100);'     # 正: 面積比100倍（線形×10）
 if WS_NEW in s:
-    print('1. WS: 適用済み（スキップ）')
+    print('1. WS: 適用済み（スキップ・面積比100倍）')
 elif WS_BUG in s:
     s = s.replace(WS_BUG, WS_NEW)
     wr(p5, s)
-    print('1. WS: Math.SQRT10（NaNバグ）→ Math.sqrt(10) に修正')
+    print('1. WS: Math.SQRT10（NaNバグ）→ Math.sqrt(100) に修正')
+elif WS_10X in s:
+    s = s.replace(WS_10X, WS_NEW)
+    wr(p5, s)
+    print('1. WS: 面積比10倍 → 面積比100倍')
 elif s.count(WS_OLD) == 1:
     s = s.replace(WS_OLD, WS_NEW)
     wr(p5, s)
-    print('1. WS: 3.5 → 3.5*Math.sqrt(10)（面積比10倍）')
+    print('1. WS: 3.5 → 3.5*Math.sqrt(100)（面積比100倍）')
 else:
     sys.exit('1. WS アンカーが見つかりません（既に変更済みか破損）')
 
@@ -51,6 +57,7 @@ else:
 
 # --- 3. ghx-titles.js と ghx-ext.js の追記（マーカーで冪等管理） ---
 ext = rd(os.path.join(ROOT, 'tools', 'ghx-ext.js'))
+geo = rd(os.path.join(ROOT, 'tools', 'ghx-geo.js'))
 titles = rd(os.path.join(ROOT, 'tools', 'ghx-titles.js'))
 i1 = s.find('/*GHX-TITLES-V1*/')
 i2 = s.find('/*GHX-EXT-V2*/')
@@ -61,7 +68,7 @@ if cuts:
 else:
     base = s.rstrip() + '\n'
     print('3. ghx: 新規追記')
-s = base + titles.rstrip() + '\n\n' + ext.rstrip() + '\n'
+s = base + titles.rstrip() + '\n\n' + ext.rstrip() + '\n\n' + geo.rstrip() + '\n'
 wr(pe, s)
 
 # --- 構文チェック ---

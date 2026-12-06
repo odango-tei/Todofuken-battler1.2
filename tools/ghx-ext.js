@@ -36,7 +36,7 @@ const st=k=>D.st[k]|0;
 const add=(k,n=1)=>{D.st[k]=(D.st[k]|0)+n;saveSoon()};
 const hour=()=>new Date().getHours();
 const low=()=>{const j=window.JC_CFG||{};return !!(j.lite||j.low)};
-const RT=Math.sqrt(10);            // エリア10倍化（面積比）の線形係数
+const RT=Math.sqrt(100);           // マップ面積100倍化（旧版3.5比）の線形係数
 const pop=n=>bits(n);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const natPos=()=>({x:WP.x,z:WP.z});
@@ -61,11 +61,21 @@ try{
   const worldSave=!!(p&&!p.city&&Number.isFinite(p.x)&&Number.isFinite(p.z));
   if(!D.flags.m10){
     if(worldSave){
-      p.x*=RT;p.z*=RT;
+      p.x*=Math.sqrt(10);p.z*=Math.sqrt(10);
       WP.x=p.x;WP.z=p.z;
       if(pl){pl.position.x=WP.x;pl.position.z=WP.z;}
     }
     D.flags.m10=1;save();
+  }
+  // 面積10倍 → 面積100倍 への追加移設（既存セーブの座標を √10 倍する）
+  if(!D.flags.m100){
+    if(worldSave){
+      const k=Math.sqrt(10);
+      p.x*=k;p.z*=k;
+      WP.x=p.x;WP.z=p.z;
+      if(pl){pl.position.x=WP.x;pl.position.z=WP.z;}
+    }
+    D.flags.m100=1;save();
   }
   if(!citySave&&!(window.ghShinkansen&&window.ghShinkansen.trip)){
     let onLand=true;
