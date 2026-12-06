@@ -23,7 +23,8 @@ const DEGX=23.4*WS;                 // 経度1度あたりのワールド単位
 const DEGZ=30*WS;                   // 緯度1度あたりのワールド単位
 const wpos=(lo,la)=>[(lo-139)*DEGX,-(la-36)*DEGZ];
 const UKM=30*WS/110.57;             // 1km あたりのワールド単位
-const HU=m=>m/3776*70;              // 実標高(m) → 見た目の高さ
+const S1=WS/(3.5*Math.sqrt(100));  // ワールド縮尺の基準比（今の縮尺で1）
+const HU=m=>m/3776*70*S1;           // 実標高(m) → 見た目の高さ
 const cpOf=n=>{const p=CENT[n];return p?[p[0]/10*WS,-p[1]/10*WS]:null;};
 
 // ---------- 1. 実在の山岳 [名前, 経度, 緯度, 標高m, 半径km] ----------
@@ -394,7 +395,38 @@ for(const p of PEAKS){
 }
 for(const e of EXP_W){
   const mid=e.P[Math.floor(e.P.length/2)];
-  addLabel('🛣 '+e.n+'（有料'+e.toll+'）',mid[0],mid[1],Y_DECK+4,9);
+  addLabel(e.n+'（有料'+e.toll+'コイン）',mid[0],mid[1],Y_DECK+4,9);
+}
+
+// ---------- 11.5 車販売店（国道沿い） ----------
+const SHOP_DATA=[
+['札幌','国道36号','札幌市'],['仙台','国道4号','仙台市'],['さいたま','国道17号','さいたま市'],
+['千葉','国道14号','千葉市'],['東京','国道1号','千代田区'],['横浜','国道15号','横浜市'],
+['静岡','国道1号','静岡市'],['名古屋','国道19号','名古屋市'],['金沢','国道8号','金沢市'],
+['京都','国道24号','京都市'],['大阪','国道2号','大阪市'],['岡山','国道2号','岡山市'],
+['広島','国道2号','広島市'],['松山','国道11号','松山市'],['福岡','国道3号','福岡市'],
+['熊本','国道3号','熊本市'],['鹿児島','国道3号','鹿児島市'],
+];
+const SHOPS=[];
+{
+  const bodyGeo=new T.BoxGeometry(3.4,1.8,3.4);
+  const bodyMat=new T.MeshStandardMaterial({color:0xe9e3d3,roughness:.9});
+  const roofGeo=new T.BoxGeometry(4.0,0.5,4.0);
+  const roofMat=new T.MeshStandardMaterial({color:0x8f3b31,roughness:.85});
+  const yardGeo=new T.PlaneGeometry(9,9);
+  const yardMat=new T.MeshBasicMaterial({color:0x8c8c86,side:T.DoubleSide});
+  for(const D of SHOP_DATA){
+    const p=cpOf(D[2]);if(!p)continue;
+    const x=p[0]+7,z=p[1]+7;
+    const g=new T.Group();
+    const yard=new T.Mesh(yardGeo,yardMat);yard.rotation.x=-Math.PI/2;yard.position.set(0,0.78,0);g.add(yard);
+    const b=new T.Mesh(bodyGeo,bodyMat);b.position.set(0,1.68,0);g.add(b);
+    const r=new T.Mesh(roofGeo,roofMat);r.position.set(0,2.82,0);g.add(r);
+    g.position.set(x,0.66,z);
+    WG.add(g);
+    addLabel(D[0]+'自動車販売店',x,z,6.0,8);
+    SHOPS.push({n:D[0]+'自動車販売店',road:D[1],city:D[2],x:x,z:z});
+  }
 }
 
 // ---------- 12. 当たり判定 ----------
@@ -461,28 +493,59 @@ function mkBtn(txt,onclick,title){
   ctrl.appendChild(b);
   return b;
 }
-mkBtn('＋',()=>{zoom=Math.min(8,zoom*1.25);GS.zoom=zoom;saveGeo();},'拡大');
-mkBtn('－',()=>{zoom=Math.max(0.6,zoom/1.25);GS.zoom=zoom;saveGeo();},'縮小');
-mkBtn('⌂',()=>{zoom=1;GS.zoom=1;saveGeo();},'標準の大きさ');
-const carBtn=mkBtn('🚗 車を買う',()=>{
-  if(carOwned()){toast('すでに「車」を持っています');return;}
-  if((S.coins|0)<PRICE){toast('コインが足りません（'+PRICE+'コイン必要）');return;}
-  S.coins-=PRICE;
-  GS.car=1;saveGeo();
-  try{sv();}catch(e){}
-  refreshCar();
-  toast('🚗「車」を購入しました！有料道路（高速道路）が通れます');
-},'高速道路を通るには「車」が必要です');
-function refreshCar(){
-  carBtn.textContent=carOwned()?'🚗 車 所持':'🚗 車を買う';
-  carBtn.style.opacity=carOwned()?'.7':'1';
-}
-refreshCar();
+mkBtn('+',()=>{zoom=Math.min(8,zoom*1.25);GS.zoom=zoom;saveGeo();},'拡大');
+mkBtn('-',()=>{zoom=Math.max(0.6,zoom/1.25);GS.zoom=zoom;saveGeo();},'縮小');
+mkBtn('1x',()=>{zoom=1;GS.zoom=1;saveGeo();},'標準の大きさ');
 
 const hud=document.createElement('div');
 hud.id='gex-hud';
 hud.style.cssText='position:fixed;left:8px;bottom:110px;z-index:8;background:rgba(22,32,44,.82);color:#eef5ff;font:700 12px/1.5 system-ui;padding:6px 10px;border-radius:10px;pointer-events:none;max-width:54vw';
 document.body.appendChild(hud);
+
+// 販売店の案内パネル（店の前に立ったときだけ出る）
+const shopPanel=document.createElement('div');
+shopPanel.id='gex-shop';
+shopPanel.style.cssText='position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:45;display:none;background:#f6f1e2;border:2px solid #6b7d6a;border-radius:12px;padding:10px 14px;color:#2c3f34;font:700 13px/1.6 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:88vw';
+document.body.appendChild(shopPanel);
+let shownShop=null;
+function renderShop(shop){
+  if(!shop){shopPanel.style.display='none';return;}
+  shopPanel.textContent='';
+  const t=document.createElement('div');
+  t.textContent=shop.n+'（'+shop.road+'沿い）';
+  t.style.cssText='font:800 14px system-ui;margin-bottom:2px';
+  shopPanel.appendChild(t);
+  const info=document.createElement('div');
+  info.style.cssText='font:400 12px system-ui;color:#4b5f52;margin-bottom:6px';
+  if(carOwned())info.textContent='車はすでに所持しています。';
+  else info.textContent='車両価格 '+PRICE+'コイン（所持 '+(S.coins|0)+'コイン）／高速道路は有料です';
+  shopPanel.appendChild(info);
+  if(!carOwned()){
+    const buy=document.createElement('button');
+    buy.className='btn';
+    buy.textContent='車を購入する';
+    buy.style.cssText='margin-right:8px;padding:8px 14px;border-radius:10px;border:2px solid #537b8e;background:#fff7e8;color:#254f65;font:700 13px system-ui';
+    buy.addEventListener('click',ev=>{
+      ev.preventDefault();ev.stopPropagation();
+      if(carOwned())return;
+      if((S.coins|0)<PRICE){toast('コインが足りません（'+PRICE+'コイン必要）');return;}
+      S.coins-=PRICE;
+      GS.car=1;saveGeo();
+      try{sv();}catch(e){}
+      try{toast('車を購入しました。高速道路（有料）を使えます');}catch(e){}
+      renderShop(shop);
+    },{passive:false});
+    shopPanel.appendChild(buy);
+  }
+  const close=document.createElement('button');
+  close.className='btn';
+  close.textContent='閉じる';
+  close.style.cssText='padding:8px 14px;border-radius:10px;border:2px solid #9aa79a;background:#eae6da;color:#3c4a40;font:700 13px system-ui';
+  close.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();showShop=null;shopPanel.style.display='none';},{passive:false});
+  shopPanel.appendChild(close);
+  shopPanel.style.display='block';
+}
+let showShop=null;
 
 // ---------- 15. 入力（ホイール／ピンチ） ----------
 window.addEventListener('wheel',ev=>{
@@ -506,15 +569,9 @@ window.addEventListener('touchmove',ev=>{
 },{passive:true});
 window.addEventListener('touchend',()=>{pinch=0;},{passive:true});
 
-// ---------- 16. 移動フック ----------
+// ---------- 16. 移動フック（地形の影響・高さ・販売店） ----------
 const prevTick=window.worldTick;
-let curExp=null,lastOut=null,warnAt=0;
-function warnMsg(m){
-  const n=performance.now();
-  if(n-warnAt<2500)return;
-  warnAt=n;
-  try{toast(m);}catch(e){}
-}
+let curExp=null;
 window.worldTick=function(dt,t){
   if((typeof RIDE!=='undefined'&&RIDE)||window.TITLE)return prevTick.call(this,dt,t);
   const x0=WP.x,z0=WP.z;
@@ -523,50 +580,52 @@ window.worldTick=function(dt,t){
   const rv=(ex||rd)?null:riverAt(x0,z0);
   const el=mhAt(x0,z0);
   let f=2.2;
-  let blocked=false;
-  if(ex){
-    if(!carOwned()){
-      blocked=true;
-      warnMsg('🛣 '+ex.n+'は有料道路です。「車」を買うと通れます');
-    }else if(curExp!==ex.n){
+  let onDeck=false;
+  if(ex&&carOwned()){
+    if(curExp!==ex.n){
       if((S.coins|0)>=ex.toll){
         S.coins-=ex.toll;curExp=ex.n;
         try{sv();}catch(e){}
-        try{toast('🛣 '+ex.n+'に進入（通行料 '+ex.toll+'コイン）');}catch(e){}
-        f=2.2*3.4;
+        try{toast(ex.n+'に進入（通行料 '+ex.toll+'コイン）');}catch(e){}
       }else{
-        blocked=true;
-        warnMsg('🛣 '+ex.n+'の通行料（'+ex.toll+'コイン）が足りません');
+        try{toast(ex.n+'の通行料（'+ex.toll+'コイン）が足りません');}catch(e){}
       }
-    }else f=2.2*3.4;
+    }
+    curExp=ex.n;
+    f=2.2*3.4;
+    onDeck=true;                       // 車があるときだけ高架の上を走る
+  }else if(ex){
+    curExp=null;                       // 車がなければ高架の下をそのまま通る
   }else{
     curExp=null;
-    if(rd)f=2.2*1.45;
-    else if(rv)f=2.2*0.7;
-    else if(el.m>2400)f=2.2*0.55;
-    else if(el.m>1200)f=2.2*0.72;
-    else if(el.m>500)f=2.2*0.88;
+    if(rd)f=2.2*1.35;
+    else if(rv)f=2.2*0.75;
+    else if(el.m>2400)f=2.2*0.6;
+    else if(el.m>1200)f=2.2*0.78;
+    else if(el.m>500)f=2.2*0.92;
   }
-  let r;
-  if(blocked&&lastOut){
-    WP.x=lastOut.x;WP.z=lastOut.z;
-    r=prevTick.call(this,0,t);
-    WP.x=lastOut.x;WP.z=lastOut.z;
-  }else{
-    r=prevTick.call(this,dt*f,t);
-    if(!blocked)lastOut={x:WP.x,z:WP.z};
-  }
+  const r=prevTick.call(this,dt*f,t);
+
   const h=mhAt(WP.x,WP.z);
-  const onEx=expAt(WP.x,WP.z);
   pyNow=0.66+h.h;
-  if(onEx&&carOwned())pyNow=Math.max(pyNow,Y_DECK+0.1);
+  if(onDeck&&expAt(WP.x,WP.z))pyNow=Math.max(pyNow,Y_DECK+0.1);
   try{if(pl)pl.position.y=pyNow;}catch(e){}
   applyZoom();
-  const tag=onEx?('🛣 '+onEx.n+(carOwned()?'':'（車なし）')):rd?('🛣 '+rd.n):rv?('🏞 '+rv.n+'（歩きにくい）'):'';
-  hud.textContent='🗻 標高 '+Math.round(h.m)+'m'+(tag?'　'+tag:'')+(carOwned()?'　🚗':'');
+
+  // 販売店の案内
+  let near=null;
+  for(let i=0;i<SHOPS.length;i++){
+    const sp=SHOPS[i];
+    if(Math.abs(sp.x-WP.x)<6&&Math.abs(sp.z-WP.z)<6&&Math.hypot(sp.x-WP.x,sp.z-WP.z)<4.5){near=sp;break;}
+  }
+  if(near!==showShop){showShop=near;renderShop(near);}
+
+  const tag=ex?(carOwned()?ex.n+'（走行中）':ex.n+'の下'):rd?rd.n:rv?rv.n+'（歩きにくい）':'';
+  hud.textContent='標高 '+Math.round(h.m)+'m'+(tag?'　'+tag:'')+(carOwned()?'　車あり':'');
   const show=(typeof MODE!=='undefined'&&MODE==='map'&&!window.TITLE);
   if(ctrl.style.display!==(show?'flex':'none'))ctrl.style.display=show?'flex':'none';
   if(hud.style.display!==(show?'block':'none'))hud.style.display=show?'block':'none';
+  if(!show&&shopPanel.style.display==='block')shopPanel.style.display='none';
   return r;
 };
 
@@ -574,7 +633,7 @@ window.worldTick=function(dt,t){
 try{
   if(!GS.notified){
     GS.notified=1;saveGeo();
-    setTimeout(()=>{try{toast('🗻 実際の地形を追加（標高・河川・国道・立体高速）／マップは面積100倍');}catch(e){}},3000);
+    setTimeout(()=>{try{toast('地形を追加しました（標高・河川・国道・立体高速道路）');}catch(e){}},3000);
   }
 }catch(e){}
 
@@ -583,7 +642,7 @@ window.GHX_GEO={
   addMountain:addMountain,mhAt:mhAt,
   zoom:()=>zoom,
   setZoom:v=>{zoom=Math.max(0.6,Math.min(8,v));GS.zoom=zoom;saveGeo();},
-  car:carOwned,buy:()=>{GS.car=1;saveGeo();refreshCar();}
+  shops:SHOPS,car:carOwned,buy:()=>{GS.car=1;saveGeo();}
 };
 
 }catch(e){console.warn('ghx-geo: 初期化に失敗',e);}
