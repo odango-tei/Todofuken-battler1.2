@@ -1,7 +1,7 @@
 # ghx-build.py — 設計書「全部取り入れ」レイヤーのビルド（冪等）
 #
 # 以下の3つを work/ の展開物に適用し、ghpack.py repack で本体へ再格納する。
-#   1. gas2-code-5 の WS（ワールド縮尺）を面積比100倍（√100=10）に変更
+#   1. gas2-code-5 の WS（ワールド縮尺）を面積比10倍（√10）に固定（本体の値を維持）
 #   2. extras の ghShinkansen board() 冒頭に新幹線の運賃ゲートを注入（設計書§6）
 #   3. tools/ghx-ext.js と tools/ghx-geo.js を extras の末尾に追記
 #      （マーカー /*GHX-EXT-V2*/ で冪等管理）
@@ -20,26 +20,21 @@ def wr(p, s): io.open(p, 'w', encoding='utf-8').write(s)
 #       地図全体が NaN になり「海から始まる」バグの真因だった。必ず Math.sqrt(10) を使う。
 p5 = os.path.join(WORK, 'gas2-code-5')
 s = rd(p5)
-WS_OLD = 'const WS=3.5;'
-WS_BUG = 'const WS=3.5*Math.SQRT10;'        # 誤（NaN）: 過去ビルドが書き込んだ状態
-WS_10X = 'const WS=3.5*Math.sqrt(10);'      # 面積比10倍（旧ビルド）
-WS_NEW = 'const WS=3.5*Math.sqrt(100);'     # 正: 面積比100倍（線形×10）
-if WS_NEW in s:
-    print('1. WS: 適用済み（スキップ・面積比100倍）')
-elif WS_BUG in s:
-    s = s.replace(WS_BUG, WS_NEW)
-    wr(p5, s)
-    print('1. WS: Math.SQRT10（NaNバグ）→ Math.sqrt(100) に修正')
-elif WS_10X in s:
-    s = s.replace(WS_10X, WS_NEW)
-    wr(p5, s)
-    print('1. WS: 面積比10倍 → 面積比100倍')
-elif s.count(WS_OLD) == 1:
-    s = s.replace(WS_OLD, WS_NEW)
-    wr(p5, s)
-    print('1. WS: 3.5 → 3.5*Math.sqrt(100)（面積比100倍）')
+WS_BASE = 'const WS=3.5*Math.sqrt(10);'     # 面積比10倍（本体の標準）
+if WS_BASE in s:
+    print('1. WS: 標準（面積比10倍）のまま')
 else:
-    sys.exit('1. WS アンカーが見つかりません（既に変更済みか破損）')
+    # 過去ビルドの誤り（NaN）や実験的な拡大を標準へ戻す
+    fixed = False
+    for bad in ['const WS=3.5*Math.SQRT10;', 'const WS=3.5*Math.sqrt(100);', 'const WS=3.5;']:
+        if bad in s:
+            s = s.replace(bad, WS_BASE)
+            wr(p5, s)
+            print('1. WS: %s → %s に戻した' % (bad, WS_BASE))
+            fixed = True
+            break
+    if not fixed:
+        sys.exit('1. WS アンカーが見つかりません（破損）')
 
 # --- 2. 新幹線 運賃ゲート注入 ---
 pe = os.path.join(WORK, 'extras')

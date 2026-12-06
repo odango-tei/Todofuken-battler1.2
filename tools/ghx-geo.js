@@ -462,47 +462,14 @@ const saveGeo=()=>{try{localStorage.setItem(KEY,JSON.stringify(GS));}catch(e){}}
 const carOwned=()=>!!GS.car;
 const PRICE=20000;
 
-// ---------- 14. 拡大縮小と操作パネル ----------
-let zoom=Math.max(0.6,Math.min(8,Number(GS.zoom)||1));
-let zoomT=zoom;
+// ---------- 14. 販売店パネルと状態表示 ----------
 let pyNow=0.66;
-try{cam.near=0.5;if(!(cam.far>12000)){cam.far=16000;}cam.updateProjectionMatrix();}catch(e){}
-function applyZoom(){
-  try{
-    cam.position.set(WP.x,15*zoomT+pyNow*0.5,WP.z+11*zoomT);
-    cam.lookAt(WP.x,pyNow*0.5,WP.z);
-    cam.updateProjectionMatrix();
-    for(let i=0;i<GLABELS.length;i++){
-      const L=GLABELS[i],k=0.55+0.45*zoomT;
-      L.s.scale.set(L.w*k,L.w*k/4,1);
-    }
-  }catch(e){}
-}
-
-const ctrl=document.createElement('div');
-ctrl.id='gex-ctrl';
-ctrl.style.cssText='position:fixed;right:8px;bottom:170px;z-index:40;display:flex;flex-direction:column;gap:6px';
-document.body.appendChild(ctrl);
-function mkBtn(txt,onclick,title){
-  const b=document.createElement('button');
-  b.className='btn';
-  b.textContent=txt;
-  if(title)b.title=title;
-  b.style.cssText='min-width:46px;min-height:42px;padding:6px 10px;border-radius:10px;border:2px solid #537b8e;background:#fff7e8;color:#254f65;font:700 14px system-ui;cursor:pointer';
-  b.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();onclick();},{passive:false});
-  ctrl.appendChild(b);
-  return b;
-}
-mkBtn('+',()=>{zoom=Math.min(8,zoom*1.25);GS.zoom=zoom;saveGeo();},'拡大');
-mkBtn('-',()=>{zoom=Math.max(0.6,zoom/1.25);GS.zoom=zoom;saveGeo();},'縮小');
-mkBtn('1x',()=>{zoom=1;GS.zoom=1;saveGeo();},'標準の大きさ');
 
 const hud=document.createElement('div');
 hud.id='gex-hud';
-hud.style.cssText='position:fixed;left:8px;bottom:110px;z-index:8;background:rgba(22,32,44,.82);color:#eef5ff;font:700 12px/1.5 system-ui;padding:6px 10px;border-radius:10px;pointer-events:none;max-width:54vw';
+hud.style.cssText='position:fixed;left:8px;bottom:110px;z-index:8;background:rgba(22,32,44,.82);color:#eef5ff;font:700 12px/1.5 system-ui;padding:6px 10px;border-radius:10px;pointer-events:none;max-width:54vw;display:none';
 document.body.appendChild(hud);
 
-// 販売店の案内パネル（店の前に立ったときだけ出る）
 const shopPanel=document.createElement('div');
 shopPanel.id='gex-shop';
 shopPanel.style.cssText='position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:45;display:none;background:#f6f1e2;border:2px solid #6b7d6a;border-radius:12px;padding:10px 14px;color:#2c3f34;font:700 13px/1.6 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:88vw';
@@ -541,95 +508,56 @@ function renderShop(shop){
   close.className='btn';
   close.textContent='閉じる';
   close.style.cssText='padding:8px 14px;border-radius:10px;border:2px solid #9aa79a;background:#eae6da;color:#3c4a40;font:700 13px system-ui';
-  close.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();showShop=null;shopPanel.style.display='none';},{passive:false});
+  close.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();shownShop=null;shopPanel.style.display='none';},{passive:false});
   shopPanel.appendChild(close);
   shopPanel.style.display='block';
 }
-let showShop=null;
 
-// ---------- 15. 入力（ホイール／ピンチ） ----------
-window.addEventListener('wheel',ev=>{
-  if(typeof MODE==='undefined'||MODE!=='map'||window.TITLE)return;
-  const md=document.getElementById('modal');
-  if(md&&md.style.display==='flex')return;
-  ev.preventDefault();
-  zoom=Math.max(0.6,Math.min(8,zoom*(ev.deltaY>0?1/1.12:1.12)));
-  GS.zoom=zoom;saveGeo();
-},{passive:false});
-let pinch=0;
-window.addEventListener('touchstart',ev=>{
-  if(ev.touches.length===2)pinch=Math.hypot(ev.touches[0].clientX-ev.touches[1].clientX,ev.touches[0].clientY-ev.touches[1].clientY);
-},{passive:true});
-window.addEventListener('touchmove',ev=>{
-  if(ev.touches.length===2&&pinch>0&&typeof MODE!=='undefined'&&MODE==='map'&&!window.TITLE){
-    const d=Math.hypot(ev.touches[0].clientX-ev.touches[1].clientX,ev.touches[0].clientY-ev.touches[1].clientY);
-    zoom=Math.max(0.6,Math.min(8,zoom*(d/pinch)));
-    pinch=d;GS.zoom=zoom;saveGeo();
-  }
-},{passive:true});
-window.addEventListener('touchend',()=>{pinch=0;},{passive:true});
-
-// ---------- 16. 移動フック（地形の影響・高さ・販売店） ----------
-const prevTick=window.worldTick;
+// ---------- 15. 状態の監視（移動処理には一切触れない） ----------
 let curExp=null;
-window.worldTick=function(dt,t){
-  if((typeof RIDE!=='undefined'&&RIDE)||window.TITLE)return prevTick.call(this,dt,t);
-  const x0=WP.x,z0=WP.z;
-  const ex=expAt(x0,z0);
-  const rd=ex?null:roadAt(x0,z0);
-  const rv=(ex||rd)?null:riverAt(x0,z0);
-  const el=mhAt(x0,z0);
-  let f=2.2;
-  let onDeck=false;
-  if(ex&&carOwned()){
-    if(curExp!==ex.n){
-      if((S.coins|0)>=ex.toll){
-        S.coins-=ex.toll;curExp=ex.n;
-        try{sv();}catch(e){}
-        try{toast(ex.n+'に進入（通行料 '+ex.toll+'コイン）');}catch(e){}
-      }else{
-        try{toast(ex.n+'の通行料（'+ex.toll+'コイン）が足りません');}catch(e){}
-      }
+let lastCoins=-1;
+function watch(){
+  if(typeof MODE!=='undefined'&&MODE!=='map'){
+    if(hud.style.display!=='none')hud.style.display='none';
+    if(shopPanel.style.display==='block'){shownShop=null;shopPanel.style.display='none';}
+    return;
+  }
+  if(window.TITLE){if(hud.style.display!=='none')hud.style.display='none';return;}
+  try{
+    const x=WP.x,z=WP.z;
+    let shop=null;
+    for(let i=0;i<SHOPS.length;i++){
+      const sp=SHOPS[i];
+      const dx=sp.x-x,dz=sp.z-z;
+      if(dx<6&&dx>-6&&dz<6&&dz>-6&&(dx*dx+dz*dz)<20){shop=sp;break;}
     }
-    curExp=ex.n;
-    f=2.2*3.4;
-    onDeck=true;                       // 車があるときだけ高架の上を走る
-  }else if(ex){
-    curExp=null;                       // 車がなければ高架の下をそのまま通る
-  }else{
-    curExp=null;
-    if(rd)f=2.2*1.35;
-    else if(rv)f=2.2*0.75;
-    else if(el.m>2400)f=2.2*0.6;
-    else if(el.m>1200)f=2.2*0.78;
-    else if(el.m>500)f=2.2*0.92;
-  }
-  const r=prevTick.call(this,dt*f,t);
+    if(shop!==shownShop){shownShop=shop;renderShop(shop);}
+    const ex=expAt(x,z);
+    if(ex&&carOwned()){
+      if(curExp!==ex.n){
+        if((S.coins|0)>=ex.toll){
+          S.coins-=ex.toll;curExp=ex.n;
+          try{sv();}catch(e){}
+          try{toast(ex.n+'に進入（通行料 '+ex.toll+'コイン）');}catch(e){}
+        }else{
+          curExp=ex.n;
+          try{toast(ex.n+'の通行料（'+ex.toll+'コイン）が足りません');}catch(e){}
+        }
+      }
+    }else if(!ex){
+      curExp=null;
+    }
+    const el=mhAt(x,z);
+    const rd=ex?null:roadAt(x,z);
+    const rv=(ex||rd)?null:riverAt(x,z);
+    const tag=ex?ex.n:rd?rd.n:rv?rv.n+'（歩きにくい）':'';
+    hud.textContent='標高 '+Math.round(el.m)+'m'+(tag?'　'+tag:'')+(carOwned()?'　車あり':'');
+    if(hud.style.display!=='block')hud.style.display='block';
+  }catch(e){}
+}
+setInterval(watch,200);
 
-  const h=mhAt(WP.x,WP.z);
-  pyNow=0.66+h.h;
-  if(onDeck&&expAt(WP.x,WP.z))pyNow=Math.max(pyNow,Y_DECK+0.1);
-  try{if(pl)pl.position.y=pyNow;}catch(e){}
-  applyZoom();
-
-  // 販売店の案内
-  let near=null;
-  for(let i=0;i<SHOPS.length;i++){
-    const sp=SHOPS[i];
-    if(Math.abs(sp.x-WP.x)<6&&Math.abs(sp.z-WP.z)<6&&Math.hypot(sp.x-WP.x,sp.z-WP.z)<4.5){near=sp;break;}
-  }
-  if(near!==showShop){showShop=near;renderShop(near);}
-
-  const tag=ex?(carOwned()?ex.n+'（走行中）':ex.n+'の下'):rd?rd.n:rv?rv.n+'（歩きにくい）':'';
-  hud.textContent='標高 '+Math.round(h.m)+'m'+(tag?'　'+tag:'')+(carOwned()?'　車あり':'');
-  const show=(typeof MODE!=='undefined'&&MODE==='map'&&!window.TITLE);
-  if(ctrl.style.display!==(show?'flex':'none'))ctrl.style.display=show?'flex':'none';
-  if(hud.style.display!==(show?'block':'none'))hud.style.display=show?'block':'none';
-  if(!show&&shopPanel.style.display==='block')shopPanel.style.display='none';
-  return r;
-};
-
-// ---------- 17. 初回のご案内 ----------
+// ---------- 16. 初回のご案内 ----------
 try{
   if(!GS.notified){
     GS.notified=1;saveGeo();
@@ -640,8 +568,6 @@ try{
 window.GHX_GEO={
   peaks:MTN,rivers:RIVER_W,roads:ROAD_W,expressways:EXP_W,
   addMountain:addMountain,mhAt:mhAt,
-  zoom:()=>zoom,
-  setZoom:v=>{zoom=Math.max(0.6,Math.min(8,v));GS.zoom=zoom;saveGeo();},
   shops:SHOPS,car:carOwned,buy:()=>{GS.car=1;saveGeo();}
 };
 
