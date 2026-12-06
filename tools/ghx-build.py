@@ -3,7 +3,7 @@
 # 以下の3つを work/ の展開物に適用し、ghpack.py repack で本体へ再格納する。
 #   1. gas2-code-5 の WS（ワールド縮尺）を面積比10倍（√10）に固定（本体の値を維持）
 #   2. extras の ghShinkansen board() 冒頭に新幹線の運賃ゲートを注入（設計書§6）
-#   3. tools/ghx-ext.js と tools/ghx-geo.js を extras の末尾に追記
+#   3. tools/ghx-ext.js と tools/ghx-geo-data.js + tools/ghx-geo.js を extras の末尾に追記
 #      （マーカー /*GHX-EXT-V2*/ で冪等管理）
 #
 # 使い方: python3 tools/ghx-build.py [--no-repack]
@@ -50,9 +50,9 @@ elif s.count(anchor) == 1:
 else:
     sys.exit('2. board アンカーが見つかりません')
 
-# --- 3. ghx-titles.js と ghx-ext.js の追記（マーカーで冪等管理） ---
+# --- 3. ghx-titles.js と ghx-ext.js（+ 地形データ/地形レイヤー）の追記（マーカーで冪等管理） ---
 ext = rd(os.path.join(ROOT, 'tools', 'ghx-ext.js'))
-geo = rd(os.path.join(ROOT, 'tools', 'ghx-geo.js'))
+geo = rd(os.path.join(ROOT, 'tools', 'ghx-geo-data.js')) + '\n' + rd(os.path.join(ROOT, 'tools', 'ghx-geo.js'))
 titles = rd(os.path.join(ROOT, 'tools', 'ghx-titles.js'))
 i1 = s.find('/*GHX-TITLES-V1*/')
 i2 = s.find('/*GHX-EXT-V2*/')

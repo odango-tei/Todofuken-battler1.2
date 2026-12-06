@@ -1,439 +1,375 @@
 /*GHX-GEO-V1*/
 // ============================================================
-// ghx-geo — 実際の地形（標高・河川・国道・有料高速道路）＋100倍マップ
+// ghx-geo : 実際の標高・河川・国道・立体高速道路
 //   extras の末尾（ghx の後）に追記され、最後に実行される。
-//   既存コードの変更は ghx-build.py が行う WS（マップ面積100倍）だけ。
-//   ・標高：実在の山岳（緯度経度・標高）から山体メッシュを作り、山脈は
-//     稜線に沿って点を補間して作る。山の上はプレイヤーも登る（高さが変わる）。
-//   ・河川：実在の主要河川の流路を青いリボンで描く。川に入ると移動が遅い。
-//   ・国道：実在の国道を都市（市区町村の重心）経由で結ぶ。走路は移動が速い。
-//   ・高速道路：高架（橋脚・側壁・中央線・接地影）で立体的に描く。
-//     有料かつ「車」の所持が必須。通行料はコイン。
-//   ・地図は面積100倍（旧版比）。ホイール／ピンチ／±ボタンで拡大縮小できる。
+//   既存の移動・戦闘・カメラ・縮尺・セーブ形式は変更しない。
+//   唯一の介入はプレイヤーの足元の高さ（地形に合わせる）だけ。
 // ============================================================
 (()=>{
 'use strict';
 try{
-if(window.__GHXGEO)return;window.__GHXGEO=1;
+if(window.__GHXGEO)return;
 const T=window.THREE;
 if(!T||typeof WG==='undefined'||typeof WP==='undefined')return;
-
-// ---------- 0. 座標・スケール ----------
-const DEGX=23.4*WS;                 // 経度1度あたりのワールド単位
-const DEGZ=30*WS;                   // 緯度1度あたりのワールド単位
-const wpos=(lo,la)=>[(lo-139)*DEGX,-(la-36)*DEGZ];
-const UKM=30*WS/110.57;             // 1km あたりのワールド単位
-const S1=WS/(3.5*Math.sqrt(100));  // ワールド縮尺の基準比（今の縮尺で1）
-const HU=m=>m/3776*70*S1;           // 実標高(m) → 見た目の高さ
-const cpOf=n=>{const p=CENT[n];return p?[p[0]/10*WS,-p[1]/10*WS]:null;};
-
-// ---------- 1. 実在の山岳 [名前, 経度, 緯度, 標高m, 半径km] ----------
-const PEAKS=[
-['富士山',138.7274,35.3606,3776,15],
-['北岳',138.2386,35.6745,3193,8],
-['奥穂高岳',137.6476,36.2892,3190,9],
-['槍ヶ岳',137.6475,36.3419,3180,7],
-['赤石岳',138.1639,35.4603,3120,7],
-['間ノ岳',138.2281,35.6461,3189,6],
-['塩見岳',138.1831,35.5739,3047,6],
-['仙丈ヶ岳',138.1833,35.7200,3033,6],
-['御嶽山',137.4803,35.8928,3067,8],
-['乗鞍岳',137.5539,36.1064,3026,7],
-['立山',137.6197,36.5753,3015,8],
-['八ヶ岳(赤岳)',138.3703,35.9706,2899,7],
-['白山',136.7714,36.1553,2702,8],
-['金峰山',138.6300,35.8700,2599,6],
-['浅間山',138.5231,36.4064,2568,7],
-['男体山',139.4922,36.7656,2486,6],
-['燧ヶ岳',139.2836,36.9553,2356,5],
-['旭岳(大雪山)',142.8542,43.6636,2291,9],
-['十勝岳',142.6864,43.4183,2077,7],
-['トムラウシ山',142.7000,43.2000,2141,6],
-['幌尻岳(日高)',142.7000,42.5000,2052,7],
-['鳥海山',140.0489,39.0994,2236,8],
-['岩手山',141.0011,39.8531,2038,8],
-['吾妻山',140.1500,37.7200,2035,6],
-['月山',140.0272,38.5486,1984,7],
-['谷川岳',138.9294,36.8358,1977,5],
-['剣山',134.0639,33.8533,1955,6],
-['石鎚山',133.1150,33.7669,1982,6],
-['早池峰山',141.4858,39.5583,1914,5],
-['八経ヶ岳',135.9050,34.1747,1915,6],
-['那須岳',139.9631,37.1239,1915,6],
-['蔵王山',140.4400,38.1444,1841,7],
-['磐梯山',140.0725,37.6006,1816,5],
-['久住山',131.2400,33.0800,1787,6],
-['祖母山',131.3300,32.9300,1756,5],
-['大山',133.5453,35.3711,1729,6],
-['利尻山',141.2419,45.1783,1721,5],
-['霧島山',130.8614,31.9344,1700,6],
-['大台ヶ原山',136.1000,34.1833,1695,5],
-['羅臼岳',145.1231,44.0769,1661,6],
-['岩木山',140.3033,40.6556,1625,5],
-['八甲田山',140.8794,40.6561,1585,6],
-['阿蘇山',131.1042,32.8844,1592,9],
-['丹沢山',139.1500,35.4500,1567,5],
-['雌阿寒岳',144.0089,43.3861,1499,5],
-['恐羅漢山',132.2800,34.5500,1346,5],
-['三瓶山',132.6219,35.1458,1126,4],
-['桜島',130.6592,31.5858,1117,4],
-['開聞岳',130.5281,31.1806,924,4],
-['筑波山',140.1000,36.2200,877,3],
-];
-
-// ---------- 2. 山脈・高地（稜線を結ぶ） [名前, [[経度,緯度]...], 標高m, 半径km] ----------
-const RIDGES=[
-['日高山脈',[[142.55,42.20],[142.75,42.60],[142.85,43.00]],1900,7],
-['北海道中央高地',[[142.30,43.00],[142.70,43.45],[143.00,43.70]],1800,8],
-['北アルプス',[[137.62,36.15],[137.68,36.35],[137.72,36.55],[137.80,36.70]],2950,7],
-['南アルプス',[[138.15,35.40],[138.18,35.60],[138.22,35.80],[138.28,35.95]],3050,7],
-['中央アルプス',[[137.72,35.70],[137.78,35.90],[137.82,36.05]],2800,6],
-['関東山地',[[138.55,35.90],[138.85,35.95],[139.10,36.00]],1700,7],
-['越後山脈',[[139.00,36.60],[139.25,37.00],[139.45,37.40]],1700,7],
-['奥羽山脈',[[140.70,40.45],[140.45,39.80],[140.25,39.00],[140.05,38.40],[139.95,37.90],[139.90,37.40]],1550,7],
-['出羽山地',[[140.10,39.00],[140.35,39.70],[140.50,40.30]],900,7],
-['北上高地',[[141.40,38.80],[141.55,39.40],[141.60,40.00]],1000,7],
-['阿武隈高地',[[140.50,37.00],[140.75,37.50],[140.90,37.90]],800,6],
-['紀伊山地',[[135.60,33.90],[135.85,34.05],[136.10,34.15]],1600,6],
-['中国山地',[[132.30,34.55],[133.10,34.90],[134.00,35.10],[134.60,35.20]],1000,7],
-['四国山地',[[132.80,33.45],[133.30,33.60],[133.80,33.80],[134.20,33.85]],1600,7],
-['九州山地',[[130.90,32.30],[131.10,32.70],[131.35,33.10]],1400,7],
-['筑紫山地',[[130.35,33.30],[130.70,33.40],[131.00,33.35]],800,6],
-];
-
-// ---------- 3. 主要河川 [名前, [[経度,緯度]...]] ----------
-const RIVERS=[
-['石狩川',[[142.85,43.60],[142.55,43.55],[142.37,43.77],[142.05,43.72],[141.90,43.56],[141.62,43.24],[141.55,43.16]]],
-['天塩川',[[142.10,44.35],[142.00,44.10],[141.90,43.90],[141.78,43.72],[141.72,43.45],[141.75,43.18]]],
-['十勝川',[[143.30,43.30],[143.00,43.10],[142.70,42.95],[142.40,42.92],[142.10,42.88]]],
-['北上川',[[141.12,39.72],[141.15,39.30],[141.20,38.95],[141.10,38.60],[141.00,38.30]]],
-['最上川',[[140.30,38.15],[140.20,38.30],[140.05,38.50],[139.95,38.70],[139.85,38.90],[139.80,38.96]]],
-['阿武隈川',[[140.30,37.40],[140.40,37.80],[140.60,38.20],[140.85,38.40]]],
-['雄物川',[[140.60,39.40],[140.52,39.55],[140.45,39.72]]],
-['信濃川',[[138.35,36.55],[138.22,36.70],[138.15,36.90],[138.25,37.05],[138.45,37.25],[138.60,37.42],[138.75,37.60],[138.95,37.80],[139.06,37.91]]],
-['阿賀野川',[[139.90,37.40],[139.60,37.55],[139.40,37.70],[139.20,37.85],[139.05,37.95]]],
-['利根川',[[138.95,36.80],[139.00,36.55],[139.06,36.39],[139.19,36.32],[139.30,36.20],[139.48,36.13],[139.66,36.08],[139.85,35.95],[139.95,35.80],[140.20,35.85],[140.55,35.80],[140.86,35.72]]],
-['荒川',[[138.90,35.99],[139.20,36.12],[139.39,36.15],[139.48,35.93],[139.65,35.86],[139.79,35.68]]],
-['那珂川',[[140.10,36.90],[140.20,36.70],[140.40,36.50],[140.55,36.35]]],
-['鬼怒川',[[139.60,36.90],[139.75,36.65],[139.90,36.45],[140.00,36.25]]],
-['天竜川',[[138.10,35.95],[137.98,35.72],[137.88,35.50],[137.82,35.10],[137.76,34.70]]],
-['富士川',[[138.55,35.70],[138.52,35.50],[138.50,35.30],[138.56,35.10]]],
-['木曽川',[[137.60,35.90],[137.50,35.55],[137.05,35.45],[136.88,35.32],[136.72,35.12]]],
-['揖斐川',[[136.40,35.60],[136.50,35.40],[136.62,35.20],[136.69,35.08]]],
-['神通川',[[137.30,36.20],[137.22,36.40],[137.16,36.60],[137.20,36.75]]],
-['九頭竜川',[[136.70,36.10],[136.45,36.10],[136.22,36.09]]],
-['淀川',[[135.80,35.00],[135.72,34.88],[135.62,34.80],[135.50,34.70],[135.42,34.65]]],
-['大和川',[[135.82,34.55],[135.62,34.60],[135.46,34.62]]],
-['太田川',[[132.32,34.62],[132.42,34.50],[132.46,34.40]]],
-['江の川',[[133.00,34.80],[132.75,34.85],[132.55,34.95]]],
-['吉野川',[[133.60,33.85],[133.75,33.92],[134.05,34.02],[134.30,34.05],[134.55,34.07],[134.66,34.08]]],
-['四万十川',[[132.92,33.30],[132.96,33.10],[132.99,32.95]]],
-['筑後川',[[131.00,33.05],[130.85,33.25],[130.62,33.30],[130.42,33.25],[130.25,33.18]]],
-['球磨川',[[130.90,32.40],[130.72,32.32],[130.60,32.20]]],
-];
-
-// ---------- 4. 国道（経由する市区町村名） ----------
-const NATR=[
-['国道1号',['千代田区','横浜市','藤沢市','小田原市','三島市','沼津市','富士市','静岡市','掛川市','磐田市','浜松市','豊橋市','岡崎市','名古屋市','四日市市','桑名市','彦根市','大津市','京都市','大阪市']],
-['国道2号',['大阪市','神戸市','姫路市','岡山市','広島市','下関市','福岡市']],
-['国道3号',['福岡市','熊本市','鹿児島市']],
-['国道4号',['千代田区','さいたま市','宇都宮市','郡山市','福島市','仙台市','盛岡市','青森市']],
-['国道5号',['函館市','札幌市','旭川市']],
-['国道6号',['千代田区','水戸市','いわき市','仙台市']],
-['国道7号',['新潟市','秋田市','青森市']],
-['国道8号',['新潟市','金沢市','福井市','大津市']],
-['国道9号',['京都市','鳥取市','松江市','山口市','下関市']],
-['国道10号',['福岡市','大分市','宮崎市','鹿児島市']],
-['国道11号',['徳島市','高松市','松山市']],
-['国道12号',['札幌市','旭川市']],
-['国道13号',['福島市','山形市','秋田市']],
-['国道14号',['千代田区','千葉市']],
-['国道15号',['千代田区','川崎市','横浜市']],
-['国道16号',['千葉市','さいたま市','八王子市','横浜市']],
-['国道17号',['千代田区','さいたま市','高崎市','前橋市','長野市','新潟市']],
-['国道18号',['高崎市','長野市','上越市']],
-['国道19号',['名古屋市','岐阜市','長野市']],
-['国道20号',['千代田区','八王子市','甲府市','長野市']],
-['国道21号',['岐阜市','米原市']],
-['国道22号',['名古屋市','岐阜市']],
-['国道23号',['名古屋市','四日市市','津市']],
-['国道24号',['京都市','奈良市','和歌山市']],
-['国道25号',['名古屋市','四日市市','奈良市','大阪市']],
-['国道26号',['大阪市','和歌山市']],
-['国道27号',['京都市','福井市']],
-['国道28号',['神戸市','徳島市']],
-['国道29号',['姫路市','鳥取市']],
-['国道30号',['岡山市','高松市']],
-['国道32号',['高知市','高松市']],
-['国道33号',['松山市','高知市']],
-['国道34号',['佐賀市','長崎市']],
-['国道36号',['札幌市','室蘭市']],
-['国道38号',['帯広市','釧路市']],
-['国道39号',['旭川市','北見市']],
-['国道40号',['旭川市','稚内市']],
-['国道41号',['名古屋市','富山市']],
-['国道42号',['浜松市','豊橋市','津市','和歌山市']],
-['国道43号',['大阪市','神戸市']],
-['国道44号',['釧路市','根室市']],
-['国道45号',['仙台市','青森市']],
-['国道46号',['盛岡市','秋田市']],
-['国道47号',['仙台市','山形市']],
-['国道50号',['前橋市','宇都宮市','水戸市']],
-['国道51号',['千葉市','水戸市']],
-['国道53号',['岡山市','鳥取市']],
-['国道54号',['広島市','松江市']],
-['国道55号',['徳島市','高知市']],
-['国道56号',['高知市','松山市']],
-['国道57号',['熊本市','大分市','長崎市']],
-];
-
-// ---------- 5. 高速道路 [名前, 経由市区町村, 通行料] ----------
-const EXPR=[
-['東名高速',['千代田区','横浜市','静岡市','浜松市','豊橋市','名古屋市'],400],
-['新東名高速',['横浜市','沼津市','静岡市','浜松市','豊田市','名古屋市'],450],
-['名神高速',['名古屋市','彦根市','大津市','京都市','大阪市'],350],
-['中央道',['八王子市','甲府市','岡崎市','名古屋市'],500],
-['東北道',['千代田区','さいたま市','宇都宮市','郡山市','福島市','仙台市','盛岡市','青森市'],700],
-['関越道',['千代田区','高崎市','長野市','新潟市'],450],
-['上信越道',['高崎市','長野市','上越市'],300],
-['北陸道',['新潟市','富山市','金沢市','福井市'],500],
-['常磐道',['千代田区','水戸市','いわき市','仙台市'],400],
-['山陽道',['神戸市','姫路市','岡山市','広島市','下関市','福岡市'],600],
-['中国道',['大阪市','神戸市','岡山市','広島市','下関市'],550],
-['九州道',['福岡市','熊本市','鹿児島市'],450],
-['長崎道',['福岡市','佐賀市','長崎市'],250],
-['大分道',['福岡市','大分市'],300],
-['道央道',['函館市','札幌市','旭川市'],400],
-];
-
-const Y_GROUND=0.80, Y_DECK=2.60, W_RIVER=2.6, W_ROAD=1.5, W_EXP=2.1;
-
-// ---------- 6. 標高モデル ----------
-const MTN=[];
-function addMountain(x,z,r,h,elev){
-  if(!(r>0.2)||!(h>0.4))return;
-  MTN.push({x,z,r,h,y:0.55,s:(Math.abs(Math.sin(x*0.013+z*0.007))*7)%6.28,
-            e:elev,snow:Math.max(0,Math.min(1,(elev-1600)/2200))});
+const D=window.GHX_GEO_DATA;
+if(!D||!D.cal){console.warn('ghx-geo: 地形データがありません');return;}
+function initGeo(){
+if(window.__GHXGEO)return;
+if(typeof LP==='undefined'||!LP||!LP.length){          // 陸地ポリゴン生成待ち
+  window.__GHXGEO_TRIES=(window.__GHXGEO_TRIES||0)+1;
+  if(window.__GHXGEO_TRIES<40)setTimeout(initGeo,500);
+  return;
 }
-for(const p of PEAKS){const q=wpos(p[1],p[2]);addMountain(q[0],q[1],p[4]*UKM,HU(p[3]),p[3]);}
-for(const R of RIDGES){
-  const pts=R[1],ev=R[2],rk=R[3];
-  for(let i=0;i<pts.length-1;i++){
-    const a=wpos(pts[i][0],pts[i][1]),b=wpos(pts[i+1][0],pts[i+1][1]);
-    const d=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    const n=Math.max(3,Math.round(d/(20*UKM)));
-    for(let k=0;k<n;k++){
-      const t=k/n,x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t;
-      const w=0.62+0.38*Math.abs(Math.sin((i*7+k)*1.31));
-      addMountain(x,z,rk*UKM*(0.75+0.45*w),HU(ev*w),ev*w);
+window.__GHXGEO=1;
+
+// ---------- 0. 座標系 ----------
+const S1=WS/10;                                    // 地図1単位 → ワールド単位
+const UKM=2.70;                                    // 1km → ワールド単位
+const HVIS=m=>m*0.0016;                            // 実標高(m) → ワールド高さ
+const BASE=0.44;                                   // 地形の基準面（既存の陸地板より下）
+const PLATE=0.70;                                  // 道路などを陸地板より上に置く高さ
+const GROUND=(h)=>Math.max(PLATE,BASE+HVIS(h));    // 地表の描画高さ
+
+// 較正（3次多項式＋近傍残差補正）で 緯度経度 → 地図座標
+const CX=D.cal.x,CZ=D.cal.z,KN=D.cal.knots;
+const POW=(lo,la)=>[1,lo,la,lo*lo,lo*la,la*la,lo*lo*lo,lo*lo*la,lo*la*la,la*la*la];
+function poly(k,lo,la){const b=POW(lo,la);let s=0;for(let i=0;i<10;i++)s+=k[i]*b[i];return s;}
+function nearCorr(lo,la){
+  const bi=[0,1,2,3,4],bd=[];
+  for(let i=0;i<5;i++){const k=KN[i];bd.push((lo-k[0])**2+(la-k[1])**2);}
+  for(let i=5;i<KN.length;i++){
+    const k=KN[i],d=(lo-k[0])**2+(la-k[1])**2;
+    let mi=0;for(let j=1;j<5;j++)if(bd[j]>bd[mi])mi=j;
+    if(d<bd[mi]){bd[mi]=d;bi[mi]=i;}
+  }
+  let sw=0,su=0,sv=0;
+  for(let i=0;i<5;i++){const k=KN[bi[i]],w=1/(bd[i]+0.02);sw+=w;su+=w*k[2];sv+=w*k[3];}
+  return [su/sw,sv/sw];
+}
+function mapLL(lo,la){
+  const c=nearCorr(lo,la);
+  return [poly(CX,lo,la)+c[0],poly(CZ,lo,la)+c[1]];
+}
+const wpos=(lo,la)=>{const m=mapLL(lo,la);return [m[0]*S1,-m[1]*S1];};
+
+// ---------- 1. 曲線化（Catmull-Rom） ----------
+function smooth(pts,seg){
+  if(pts.length<3)return pts.slice();
+  const out=[],P=[pts[0]].concat(pts,[pts[pts.length-1]]);
+  for(let i=1;i<P.length-2;i++){
+    const p0=P[i-1],p1=P[i],p2=P[i+1],p3=P[i+2];
+    for(let s=0;s<seg;s++){
+      const t=s/seg,t2=t*t,t3=t2*t;
+      out.push([
+        0.5*(2*p1[0]+(-p0[0]+p2[0])*t+(2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2+(-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
+        0.5*(2*p1[1]+(-p0[1]+p2[1])*t+(2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2+(-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)
+      ]);
     }
   }
-}
-function mhAt(x,z){
-  let h=0,m=0;
-  for(let i=0;i<MTN.length;i++){
-    const p=MTN[i],dx=x-p.x,dz=z-p.z;
-    if(dx>p.r||dx<-p.r||dz>p.r||dz<-p.r)continue;
-    const d=Math.sqrt(dx*dx+dz*dz);
-    if(d>=p.r)continue;
-    const t=1-d/p.r,v=p.h*Math.pow(t,1.30);
-    if(v>h){h=v;m=p.e*t;}
-  }
-  return {h:h,m:m};
+  out.push(P[P.length-2]);
+  return out;
 }
 
-// ---------- 7. メッシュ生成 ----------
-const MPOS=[],MCOL=[],GPOS=[],GCOL=[];
-const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
-function tri3(arr,cols,a,b,c,col){
-  arr.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]);
-  for(let i=0;i<3;i++)cols.push(col[0],col[1],col[2]);
+// ---------- 2. 陸地マスクと海岸距離 ----------
+const TS=window.__GHXGEO_TS||((typeof LITE==='function'&&LITE())?9:5);   // 地形の解像度（ワールド単位）
+let G=null;                                        // {x0,y0,nx,ny,mask,cm,coast,hf}
+function buildGrid(){
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const l of LP)for(const p of l.ps)for(const q of p){
+    if(q[0]<x0)x0=q[0];if(q[0]>x1)x1=q[0];
+    if(q[1]<y0)y0=q[1];if(q[1]>y1)y1=q[1];
+  }
+  x0-=TS*2;y0-=TS*2;x1+=TS*2;y1+=TS*2;
+  const nx=Math.ceil((x1-x0)/TS),ny=Math.ceil((y1-y0)/TS);
+  const cv=document.createElement('canvas');cv.width=nx;cv.height=ny;
+  const cx=cv.getContext('2d');
+  cx.fillStyle='#000';cx.fillRect(0,0,nx,ny);
+  cx.fillStyle='#fff';
+  for(const l of LP)for(const p of l.ps){
+    cx.beginPath();
+    p.forEach((q,i)=>{const X=(q[0]-x0)/TS,Y=(q[1]-y0)/TS;i?cx.lineTo(X,Y):cx.moveTo(X,Y);});
+    cx.closePath();cx.fill();
+  }
+  const img=cx.getImageData(0,0,nx,ny).data;
+  const mask=new Uint8Array(nx*ny);
+  for(let i=0;i<nx*ny;i++)mask[i]=img[i*4]>110?1:0;
+
+  // 海岸距離（BFS）
+  const N=nx*ny,coast=new Int32Array(N).fill(1<<28),q=new Int32Array(N);
+  let qh=0,qt=0;
+  for(let k=0;k<N;k++)if(!mask[k]){coast[k]=0;q[qt++]=k;}
+  while(qh<qt){
+    const k=q[qh++],i=k%nx,j=(k/nx)|0,d=coast[k]+1;
+    if(i>0&&coast[k-1]>d){coast[k-1]=d;q[qt++]=k-1;}
+    if(i<nx-1&&coast[k+1]>d){coast[k+1]=d;q[qt++]=k+1;}
+    if(j>0&&coast[k-nx]>d){coast[k-nx]=d;q[qt++]=k-nx;}
+    if(j<ny-1&&coast[k+nx]>d){coast[k+nx]=d;q[qt++]=k+nx;}
+  }
+  G={x0:x0,y0:y0,nx:nx,ny:ny,mask:mask,coast:coast,hf:new Float32Array((nx+1)*(ny+1))};
+  buildHeights();
 }
-function quad3(arr,cols,a,b,c,d,col){
-  tri3(arr,cols,a,b,c,col);tri3(arr,cols,a,c,d,col);
-}
-function colAt(t,snow){
-  const sl=0.92-0.5*snow;
-  if(t>=sl){const u=Math.min(1,(t-sl)/Math.max(0.001,1-sl));return mix([0.56,0.56,0.58],[0.96,0.97,1.0],u);}
-  return mix([0.24,0.42,0.22],[0.47,0.43,0.34],Math.min(1,t/sl));
-}
-for(const m of MTN){
-  const AS=10,RS=4,rings=[];
-  for(let k=0;k<RS;k++){
-    const t=k/RS,ring=[];
-    for(let i=0;i<AS;i++){
-      const a=i/AS*Math.PI*2;
-      const nz=1+0.17*Math.sin(a*3+m.s)+0.10*Math.sin(a*5+m.s*1.7)+0.05*Math.sin(a*8+m.s*0.7);
-      const rad=m.r*Math.pow(1-t,1.12)*nz;
-      ring.push([m.x+Math.cos(a)*rad,m.y+m.h*Math.pow(t,1.30),m.z+Math.sin(a)*rad]);
+const cellIdx=(x,z)=>{
+  const i=Math.floor((x-G.x0)/TS),j=Math.floor((-z-G.y0)/TS);
+  if(i<0||j<0||i>=G.nx||j>=G.ny)return -1;
+  return j*G.nx+i;
+};
+const isLand=(x,z)=>{const k=cellIdx(x,z);return k<0?false:G.mask[k]===1;};
+function snapLand(x,z){
+  if(isLand(x,z))return [x,z];
+  for(let r=1;r<=4;r++){
+    for(let a=0;a<8;a++){
+      const th=a/8*Math.PI*2,nx=x+Math.cos(th)*r*TS,nz=z+Math.sin(th)*r*TS;
+      if(isLand(nx,nz))return [nx,nz];
     }
-    rings.push(ring);
   }
-  for(let k=0;k<RS-1;k++){
-    for(let i=0;i<AS;i++){
-      const j=(i+1)%AS,c=colAt((k+0.5)/RS,m.snow);
-      tri3(MPOS,MCOL,rings[k][i],rings[k][j],rings[k+1][j],c);
-      tri3(MPOS,MCOL,rings[k][i],rings[k+1][j],rings[k+1][i],c);
+  return null;
+}
+function coastKm(x,z){
+  const k=cellIdx(x,z);if(k<0)return 0;
+  return (G.coast[k]*TS)/UKM;
+}
+
+// ---------- 3. 高さ場（実在の山頂・山脈から作る） ----------
+function buildHeights(){
+  const {x0,y0,nx,ny,hf}=G;
+  const W=nx+1;
+  const add=(mx,mz,rkm,elev)=>{                     // ワールド座標・km・m
+    const r=rkm*UKM;if(!(r>0.5)||!(elev>1))return;
+    const R2=1.7*r*r,lim=r*1.6;
+    const i0=Math.max(0,Math.floor((mx-lim-x0)/TS)),i1=Math.min(nx,Math.ceil((mx+lim-x0)/TS));
+    const j0=Math.max(0,Math.floor((-mz-lim-y0)/TS)),j1=Math.min(ny,Math.ceil((-mz+lim-y0)/TS));
+    for(let j=j0;j<=j1;j++){
+      const wz=y0+j*TS;
+      for(let i=i0;i<=i1;i++){
+        const wx=x0+i*TS,dx=wx-mx,dz=wz-(-mz);
+        const d2=dx*dx+dz*dz;
+        if(d2>lim*lim)continue;
+        const v=elev*Math.exp(-d2/R2);
+        const k=j*W+i;
+        if(v>hf[k])hf[k]=v;
+      }
     }
-  }
-  const top=rings[RS-1],apex=[m.x,m.y+m.h,m.z],ct=colAt(1,m.snow);
-  for(let i=0;i<AS;i++){const j=(i+1)%AS;tri3(MPOS,MCOL,top[i],top[j],apex,ct);}
-}
-
-function ribbon(pts,w,yoff,col,shift){
-  const sh=shift||0;
-  for(let i=0;i<pts.length-1;i++){
-    const a=pts[i],b=pts[i+1];
-    let dx=b[0]-a[0],dz=b[1]-a[1];
-    const L=Math.hypot(dx,dz);if(L<1e-6)continue;
-    dx/=L;dz/=L;
-    const nx=-dz*w,nz=dx*w;
-    const y0=(typeof yoff==='function'?yoff(i):yoff),y1=(typeof yoff==='function'?yoff(i+1):yoff);
-    quad3(GPOS,GCOL,
-      [a[0]+nx+sh,y0,a[1]+nz+sh],[a[0]-nx+sh,y0,a[1]-nz+sh],
-      [b[0]-nx+sh,y1,b[1]-nz+sh],[b[0]+nx+sh,y1,b[1]+nz+sh],col);
-  }
-}
-function walls(pts,w,y0f,y1f,col){
-  for(let i=0;i<pts.length-1;i++){
-    const a=pts[i],b=pts[i+1];
-    let dx=b[0]-a[0],dz=b[1]-a[1];
-    const L=Math.hypot(dx,dz);if(L<1e-6)continue;
-    dx/=L;dz/=L;
-    const nx=-dz*w,nz=dx*w;
-    const a0=y0f(i),b0=y0f(i+1),a1=y1f(i),b1=y1f(i+1);
-    const A=[a[0]+nx,a[1]+nz],B=[b[0]+nx,b[1]+nz];
-    const C=[a[0]-nx,a[1]-nz],D=[b[0]-nx,b[1]-nz];
-    quad3(GPOS,GCOL,[A[0],a0,A[1]],[B[0],b0,B[1]],[B[0],b1,B[1]],[A[0],a1,A[1]],col);
-    quad3(GPOS,GCOL,[D[0],a0,D[1]],[C[0],b0,C[1]],[C[0],b1,C[1]],[D[0],a1,D[1]],col);
-  }
-}
-
-// ---------- 8. 河川 ----------
-const RIVER_W=[];
-for(const R of RIVERS){
-  const P=R[1].map(p=>wpos(p[0],p[1]));
-  RIVER_W.push({n:R[0],P:P});
-  ribbon(P,W_RIVER,Y_GROUND+0.01,[0.28,0.60,0.86]);
-  ribbon(P,W_RIVER*0.55,Y_GROUND+0.02,[0.42,0.72,0.93]);
-}
-
-// ---------- 9. 国道 ----------
-const ROAD_W=[];
-for(const R of NATR){
-  const P=[];
-  for(const n of R[1]){const p=cpOf(n);if(p)P.push(p);}
-  if(P.length<2)continue;
-  ROAD_W.push({n:R[0],P:P});
-  ribbon(P,W_ROAD,Y_GROUND+0.02,[0.62,0.35,0.10]);
-  ribbon(P,W_ROAD*0.72,Y_GROUND+0.03,[0.95,0.68,0.28]);
-  ribbon(P,W_ROAD*0.10,Y_GROUND+0.04,[1.0,0.96,0.85]);
-}
-
-// ---------- 10. 高速道路（立体） ----------
-const EXP_W=[];
-for(const E of EXPR){
-  const P=[];
-  for(const n of E[1]){const p=cpOf(n);if(p)P.push(p);}
-  if(P.length<2)continue;
-  const exp={n:E[0],P:P,toll:E[2]};
-  EXP_W.push(exp);
-  const ramp=i=>{
-    const a=P[Math.min(Math.max(i,0),P.length-1)];
-    const d1=Math.hypot(P[0][0]-a[0],P[0][1]-a[1]);
-    const d2=Math.hypot(P[P.length-1][0]-a[0],P[P.length-1][1]-a[1]);
-    const d=Math.min(d1,d2),R=36*UKM;
-    const k=d>=R?1:Math.max(0.06,d/R);
-    return 0.7+(Y_DECK-0.7)*k;
   };
-  ribbon(P,W_EXP+1.2,0.73,[0.07,0.10,0.13],2.4);        // 接地影
-  ribbon(P,W_EXP,ramp,[0.30,0.34,0.39]);                  // 路盤
-  ribbon(P,W_EXP*0.88,ramp,[0.46,0.50,0.55]);             // アスファルト
-  ribbon(P,W_EXP*0.08,i=>ramp(i)+0.03,[0.96,0.96,0.90]);  // 中央線
-  walls(P,W_EXP,i=>ramp(i),i=>ramp(i)+0.6,[0.20,0.23,0.27]); // 側壁
-  for(let i=0;i<P.length-1;i++){
-    const a=P[i],b=P[i+1],L=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    const n=Math.max(2,Math.round(L/(22*UKM)));
-    for(let k=0;k<n;k++){
-      const t=k/n,x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t,top=ramp(i),w=0.55;
-      const px=[[x-w,z-w],[x+w,z-w],[x+w,z+w],[x-w,z+w]];
-      for(let q=0;q<4;q++){
-        const p1=px[q],p2=px[(q+1)%4];
-        quad3(GPOS,GCOL,[p1[0],0.6,p1[1]],[p2[0],0.6,p2[1]],[p2[0],top,p2[1]],[p1[0],top,p1[1]],[0.38,0.41,0.45]);
+  for(const p of D.peaks){
+    const q=snapLand.apply(null,wpos(p[0],p[1]));
+    if(!q)continue;
+    add(q[0],q[1],p[3],p[2]);              // 山体
+    add(q[0],q[1],p[3]*2.7,p[2]*0.26);     // 裾野・高原
+  }
+  for(const R of D.ridges){
+    const pts=R[0],ev=R[1],rk=R[2];
+    for(let i=0;i<pts.length-1;i++){
+      const a=wpos(pts[i][0],pts[i][1]),b=wpos(pts[i+1][0],pts[i+1][1]);
+      const len=Math.hypot(b[0]-a[0],b[1]-a[1]);
+      const n=Math.max(2,Math.round(len/(rk*UKM*0.9)));
+      for(let k=0;k<=n;k++){
+        const t=k/n,x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t;
+        const w=0.72+0.28*Math.abs(Math.sin((i*9+k)*1.7));
+        add(x,z,rk*0.8,ev*w);                // 稜線
+        add(x,z,rk*2.8,ev*0.32);             // 山麓の高原地帯
       }
     }
   }
+  // 海岸で0、内陸で立ち上がる／市街地は平坦
+  for(let j=0;j<=ny;j++){
+    for(let i=0;i<=nx;i++){
+      const k=j*W+i,h=hf[k];
+      if(h<=0)continue;
+      const ci=Math.min(G.nx-1,i),cj=Math.min(G.ny-1,j),ck=cj*G.nx+ci;
+      const dkm=(G.coast[ck]*TS)/UKM;
+      hf[k]=h*Math.pow(Math.min(1,dkm/22),0.55);
+    }
+  }
+}
+// 標高（m）。双一次補間。
+function elevM(x,z){
+  const {x0,y0,nx,ny,hf}=G,W=nx+1;
+  const fx=(x-x0)/TS,fz=(-z-y0)/TS;
+  if(fx<0||fz<0||fx>=nx||fz>=ny)return 0;
+  const i=Math.floor(fx),j=Math.floor(fz),tx=fx-i,tz=fz-j;
+  const h00=hf[j*W+i],h10=hf[j*W+i+1],h01=hf[(j+1)*W+i],h11=hf[(j+1)*W+i+1];
+  return (h00*(1-tx)+h10*tx)*(1-tz)+(h01*(1-tx)+h11*tx)*tz;
+}
+buildGrid();
+
+// ---------- 4. 地形メッシュ ----------
+const hyps=m=>{
+  if(m<100)return [0.38,0.56,0.33];
+  if(m<300)return [0.46,0.61,0.35];
+  if(m<600)return [0.57,0.63,0.41];
+  if(m<1000)return [0.69,0.63,0.45];
+  if(m<1500)return [0.67,0.56,0.45];
+  if(m<2000)return [0.61,0.53,0.49];
+  if(m<2600)return [0.62,0.60,0.60];
+  return [0.87,0.89,0.93];
+};
+{
+  const {x0,y0,nx,ny,mask,hf}=G,W=nx+1;
+  let count=0;
+  const on=(i,j)=>mask[j*G.nx+i]===1;
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    if(!on(i,j))continue;
+    const h=Math.max(hf[j*W+i],hf[j*W+i+1],hf[(j+1)*W+i],hf[(j+1)*W+i+1]);
+    if(HVIS(h)<0.06)continue;
+    count++;
+  }
+  const pos=new Float32Array(count*18),col=new Float32Array(count*18);
+  let p=0;
+  const put=(a,b,c,r,g2,bl)=>{
+    pos[p]=a[0];pos[p+1]=a[1];pos[p+2]=a[2];
+    pos[p+3]=b[0];pos[p+4]=b[1];pos[p+5]=b[2];
+    pos[p+6]=c[0];pos[p+7]=c[1];pos[p+8]=c[2];
+    for(let q=0;q<3;q++){col[p+q*3]=r;col[p+q*3+1]=g2;col[p+q*3+2]=bl;}
+    p+=9;
+  };
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    if(!on(i,j))continue;
+    const h00=hf[j*W+i],h10=hf[j*W+i+1],h01=hf[(j+1)*W+i],h11=hf[(j+1)*W+i+1];
+    if(HVIS(Math.max(h00,h10,h01,h11))<0.06)continue;
+    const X0=x0+i*TS,X1=X0+TS,Z0=y0+j*TS,Z1=Z0+TS;
+    const A=[X0,BASE+HVIS(h00),-Z0],B=[X1,BASE+HVIS(h10),-Z0],
+          C=[X0,BASE+HVIS(h01),-Z1],Dp=[X1,BASE+HVIS(h11),-Z1];
+    const dx=(h10-h00)/TS,dz=(h01-h00)/TS;
+    const sh=Math.max(0.62,Math.min(1.3,1-2.4*(dx*0.7+dz*0.7)));
+    const mm=(h00+h10+h01+h11)/4;
+    const t=hyps(mm);
+    const r=Math.min(1,t[0]*sh),g2=Math.min(1,t[1]*sh),bl=Math.min(1,t[2]*sh);
+    put(A,B,Dp,r,g2,bl);
+    put(A,Dp,C,r,g2,bl);
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.BufferAttribute(pos,3));
+  geo.setAttribute('color',new T.BufferAttribute(col,3));
+  geo.computeVertexNormals();
+  const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:0.95,metalness:0}));
+  mesh.renderOrder=-1;
+  WG.add(mesh);
+  window.__GHXGEO_INFO={tris:count*2,step:TS};
 }
 
-// ---------- 11. シーンへ追加 ----------
-const ggeo=new T.BufferGeometry();
-ggeo.setAttribute('position',new T.Float32BufferAttribute(MPOS,3));
-ggeo.setAttribute('color',new T.Float32BufferAttribute(MCOL,3));
-ggeo.computeVertexNormals();
-WG.add(new T.Mesh(ggeo,new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0,flatShading:true})));
+// 都市マーカーを地形の高さに載せる（位置を上げるだけ）
+try{
+  if(typeof MK!=='undefined'&&MK){
+    for(const mk of MK){
+      const g=mk&&mk.g;if(!g)continue;
+      const h=HVIS(elevM(g.position.x,g.position.z));
+      if(h>0.02)g.position.y+=h;
+    }
+  }
+}catch(e){}
 
-const rgeo=new T.BufferGeometry();
-rgeo.setAttribute('position',new T.Float32BufferAttribute(GPOS,3));
-rgeo.setAttribute('color',new T.Float32BufferAttribute(GCOL,3));
-rgeo.computeVertexNormals();
-WG.add(new T.Mesh(rgeo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})));
+// ---------- 5. 道路・河川・高速のリボン ----------
+const GPOS=[],GCOL=[];
+function tri(a,b,c,r,g2,bl){
+  GPOS.push(a[0],a[1],a[2],b[0],b[1],b[2],c[0],c[1],c[2]);
+  for(let i=0;i<3;i++)GCOL.push(r,g2,bl);
+}
+function ribbon(P,w,yf,r,g2,bl){
+  for(let i=0;i<P.length-1;i++){
+    const a=P[i],b=P[i+1];
+    let dx=b[0]-a[0],dz=b[1]-a[1];
+    const len=Math.hypot(dx,dz);if(len<1e-7)continue;
+    dx/=len;dz/=len;
+    const nx=-dz*w,nz=dx*w;
+    const ay=yf(a),by=yf(b);
+    tri([a[0]+nx,ay,a[1]+nz],[a[0]-nx,ay,a[1]-nz],[b[0]-nx,by,b[1]-nz],r,g2,bl);
+    tri([a[0]+nx,ay,a[1]+nz],[b[0]-nx,by,b[1]-nz],[b[0]+nx,by,b[1]+nz],r,g2,bl);
+  }
+}
+function walls(P,w,y0f,y1f,r,g2,bl){
+  for(let i=0;i<P.length-1;i++){
+    const a=P[i],b=P[i+1];
+    let dx=b[0]-a[0],dz=b[1]-a[1];
+    const len=Math.hypot(dx,dz);if(len<1e-7)continue;
+    dx/=len;dz/=len;
+    const nx=-dz*w,nz=dx*w;
+    const a0=y0f(a),b0=y0f(b),a1=y1f(a),b1=y1f(b);
+    const Lt=[a[0]+nx,a[1]+nz],Rt=[b[0]+nx,b[1]+nz],Lb=[a[0]-nx,a[1]-nz],Rb=[b[0]-nx,b[1]-nz];
+    tri([Lt[0],a0,Lt[1]],[Rt[0],b0,Rt[1]],[Rt[0],b1,Rt[1]],r,g2,bl);
+    tri([Lt[0],a0,Lt[1]],[Rt[0],b1,Rt[1]],[Lt[0],a1,Lt[1]],r,g2,bl);
+    tri([Lb[0],a0,Lb[1]],[Rb[0],b0,Rb[1]],[Rb[0],b1,Rb[1]],r,g2,bl);
+    tri([Lb[0],a0,Lb[1]],[Rb[0],b1,Rb[1]],[Lb[0],a1,Lb[1]],r,g2,bl);
+  }
+}
+const yRoad=(p)=>GROUND(elevM(p[0],p[1]))+0.06;
+const yRiver=(p)=>GROUND(elevM(p[0],p[1]))+0.045;
+const yDeck=(p)=>GROUND(elevM(p[0],p[1]))+2.6;
 
-// 名前ラベル
-const GLABELS=[];
+const RIVER_W=[],ROAD_W=[],EXP_W=[];
+// 河川
+for(const R of D.rivers){
+  const P=smooth(R.map(p=>wpos(p[0],p[1])),4);
+  if(P.length<2)continue;
+  RIVER_W.push({P:P});
+  ribbon(P,1.5,yRiver,0.24,0.50,0.74);
+  ribbon(P,0.68,yRiver,0.44,0.70,0.90);
+}
+// 国道
+for(const R of D.roads){
+  const P=smooth(R.map(p=>snapLand.apply(null,wpos(p[0],p[1]))||wpos(p[0],p[1])),4);
+  if(P.length<2)continue;
+  ROAD_W.push({P:P});
+  ribbon(P,0.95,yRoad,0.55,0.36,0.16);
+  ribbon(P,0.7,yRoad,0.93,0.70,0.34);
+  ribbon(P,0.075,yRoad,1.0,0.97,0.86);
+}
+// 高速道路（立体）
+for(const E of D.expw){
+  const P=smooth(E.map(p=>snapLand.apply(null,wpos(p[0],p[1]))||wpos(p[0],p[1])),4);
+  if(P.length<2)continue;
+  EXP_W.push({P:P});
+  ribbon(P,2.5,(p)=>GROUND(elevM(p[0],p[1]))+0.03,0.10,0.13,0.16);   // 接地部
+  ribbon(P,1.9,yDeck,0.31,0.35,0.40);
+  ribbon(P,1.62,yDeck,0.48,0.52,0.57);
+  ribbon(P,0.08,(p)=>yDeck(p)+0.02,0.96,0.96,0.92);
+  walls(P,1.9,yDeck,(p)=>yDeck(p)+0.55,0.20,0.23,0.27);
+  // 橋脚
+  let acc=0;
+  for(let i=1;i<P.length;i++){
+    acc+=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]);
+    if(acc<14)continue;
+    acc=0;
+    const a=P[i],g0=GROUND(elevM(a[0],a[1]))+0.02,top=yDeck(a),w=0.55;
+    const q=[[a[0]-w,a[1]-w],[a[0]+w,a[1]-w],[a[0]+w,a[1]+w],[a[0]-w,a[1]+w]];
+    for(let s=0;s<4;s++){
+      const p1=q[s],p2=q[(s+1)%4];
+      tri([p1[0],g0,p1[1]],[p2[0],g0,p2[1]],[p2[0],top,p2[1]],0.40,0.43,0.47);
+      tri([p1[0],g0,p1[1]],[p2[0],top,p2[1]],[p1[0],top,p1[1]],0.40,0.43,0.47);
+    }
+  }
+}
+{
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(GPOS,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(GCOL,3));
+  geo.computeVertexNormals();
+  WG.add(new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})));
+}
+
+// ---------- 6. ラベル ----------
 function addLabel(txt,x,z,y,w){
   try{
     const s=label(txt,w);
+    if(!s)return;
     s.position.set(x,y,z);
     WG.add(s);
-    GLABELS.push({s:s,w:w});
   }catch(e){}
 }
-for(const p of PEAKS){
-  if(p[3]<2900)continue;
-  const q=wpos(p[1],p[2]);
-  addLabel(p[0]+' '+p[3]+'m',q[0],q[1],HU(p[3])+2.4,6);
+for(const p of D.peaks){
+  if(p[2]<2950)continue;
+  const q=wpos(p[0],p[1]);
+  addLabel(p[2]+'m',q[0],q[1],GROUND(p[2])+1.6,3.0);
 }
 for(const e of EXP_W){
-  const mid=e.P[Math.floor(e.P.length/2)];
-  addLabel(e.n+'（有料'+e.toll+'コイン）',mid[0],mid[1],Y_DECK+4,9);
+  const m=e.P[(e.P.length*0.5)|0];
+  addLabel('高速道路',m[0],m[1],yDeck(m)+2.4,4.4);
 }
 
-// ---------- 11.5 車販売店（国道沿い） ----------
-const SHOP_DATA=[
-['札幌','国道36号','札幌市'],['仙台','国道4号','仙台市'],['さいたま','国道17号','さいたま市'],
-['千葉','国道14号','千葉市'],['東京','国道1号','千代田区'],['横浜','国道15号','横浜市'],
-['静岡','国道1号','静岡市'],['名古屋','国道19号','名古屋市'],['金沢','国道8号','金沢市'],
-['京都','国道24号','京都市'],['大阪','国道2号','大阪市'],['岡山','国道2号','岡山市'],
-['広島','国道2号','広島市'],['松山','国道11号','松山市'],['福岡','国道3号','福岡市'],
-['熊本','国道3号','熊本市'],['鹿児島','国道3号','鹿児島市'],
-];
-const SHOPS=[];
-{
-  const bodyGeo=new T.BoxGeometry(3.4,1.8,3.4);
-  const bodyMat=new T.MeshStandardMaterial({color:0xe9e3d3,roughness:.9});
-  const roofGeo=new T.BoxGeometry(4.0,0.5,4.0);
-  const roofMat=new T.MeshStandardMaterial({color:0x8f3b31,roughness:.85});
-  const yardGeo=new T.PlaneGeometry(9,9);
-  const yardMat=new T.MeshBasicMaterial({color:0x8c8c86,side:T.DoubleSide});
-  for(const D of SHOP_DATA){
-    const p=cpOf(D[2]);if(!p)continue;
-    const x=p[0]+7,z=p[1]+7;
-    const g=new T.Group();
-    const yard=new T.Mesh(yardGeo,yardMat);yard.rotation.x=-Math.PI/2;yard.position.set(0,0.78,0);g.add(yard);
-    const b=new T.Mesh(bodyGeo,bodyMat);b.position.set(0,1.68,0);g.add(b);
-    const r=new T.Mesh(roofGeo,roofMat);r.position.set(0,2.82,0);g.add(r);
-    g.position.set(x,0.66,z);
-    WG.add(g);
-    addLabel(D[0]+'自動車販売店',x,z,6.0,8);
-    SHOPS.push({n:D[0]+'自動車販売店',road:D[1],city:D[2],x:x,z:z});
-  }
-}
-
-// ---------- 12. 当たり判定 ----------
-function segDist2(px,pz,ax,az,bx,bz){
+// ---------- 7. 位置判定 ----------
+function segD2(px,pz,ax,az,bx,bz){
   const vx=bx-ax,vz=bz-az,wx=px-ax,wz=pz-az,L2=vx*vx+vz*vz;
   let t=L2>0?(wx*vx+wz*vz)/L2:0;
-  t=Math.max(0,Math.min(1,t));
+  t=t<0?0:t>1?1:t;
   const dx=px-(ax+vx*t),dz=pz-(az+vz*t);
   return dx*dx+dz*dz;
 }
@@ -442,51 +378,92 @@ function nearest(list,px,pz,tol){
   for(let k=0;k<list.length;k++){
     const P=list[k].P;
     for(let i=0;i<P.length-1;i++){
-      const d=segDist2(px,pz,P[i][0],P[i][1],P[i+1][0],P[i+1][1]);
+      const d=segD2(px,pz,P[i][0],P[i][1],P[i+1][0],P[i+1][1]);
       if(d<bd){bd=d;best=list[k];}
     }
   }
   return best;
 }
-const expAt=(x,z)=>nearest(EXP_W,x,z,2.6);
-const roadAt=(x,z)=>nearest(ROAD_W,x,z,1.9);
-const riverAt=(x,z)=>nearest(RIVER_W,x,z,2.2);
+const expAt=(x,z)=>nearest(EXP_W,x,z,3.0);
+const roadAt=(x,z)=>nearest(ROAD_W,x,z,1.8);
+const riverAt=(x,z)=>nearest(RIVER_W,x,z,1.7);
 
-// ---------- 13. 状態 ----------
-const KEY='gh_geo_v1';
-function loadGeo(){
-  try{const v=JSON.parse(localStorage.getItem(KEY)||'{}');return v&&typeof v==='object'?v:{};}catch(e){return {};}
+// ---------- 8. 車販売店（国道沿い） ----------
+const SHOP_CITIES=['札幌市','仙台市','さいたま市','千葉市','千代田区','横浜市','静岡市','名古屋市','金沢市','京都市','大阪市','岡山市','広島市','松山市','福岡市','熊本市','鹿児島市'];
+const SHOPS=[];
+function landNear(x,z){
+  if(isLand(x,z))return [x,z];
+  for(let r=1;r<=8;r++){
+    for(let a=0;a<12;a++){
+      const th=a/12*Math.PI*2,nx=x+Math.cos(th)*r*TS,nz=z+Math.sin(th)*r*TS;
+      if(isLand(nx,nz))return [nx,nz];
+    }
+  }
+  return null;
 }
-const GS=loadGeo();
-const saveGeo=()=>{try{localStorage.setItem(KEY,JSON.stringify(GS));}catch(e){}};
+{
+  const bGeo=new T.BoxGeometry(2.6,1.5,2.6);
+  const bMat=new T.MeshStandardMaterial({color:0xeae4d4,roughness:0.9});
+  const rGeo=new T.BoxGeometry(3.1,0.4,3.1);
+  const rMat=new T.MeshStandardMaterial({color:0x8f3b31,roughness:0.85});
+  const yGeo=new T.PlaneGeometry(7,7);
+  const yMat=new T.MeshBasicMaterial({color:0x9a9a92,side:T.DoubleSide});
+  for(const n of SHOP_CITIES){
+    const c=CENT[n];if(!c)continue;
+    const cx=c[0]/10*WS,cz=c[1]/10*WS;
+    let px=cx+5,pz=-cz+5;                            // 地図座標 → ワールド
+    const rd=nearest(ROAD_W,px,pz,25);
+    if(rd){                                          // 国道沿いに寄せる
+      let best=null,bd=1e9;
+      for(const p of rd.P){
+        const d=(p[0]-px)**2+(p[1]-pz)**2;
+        if(d<bd){bd=d;best=p;}
+      }
+      if(best){px=best[0]+2.2;pz=best[1]+2.2;}
+    }
+    const lp=landNear(px,pz)||[px,pz];
+    const y=GROUND(elevM(lp[0],lp[1]))+0.02;
+    const g=new T.Group();
+    const yard=new T.Mesh(yGeo,yMat);yard.rotation.x=-Math.PI/2;yard.position.y=0.04;g.add(yard);
+    const b=new T.Mesh(bGeo,bMat);b.position.y=0.75;g.add(b);
+    const r=new T.Mesh(rGeo,rMat);r.position.y=1.7;g.add(r);
+    g.position.set(lp[0],y,lp[1]);
+    WG.add(g);
+    addLabel(n+'自動車販売店',lp[0],lp[1],y+3.6,4.4);
+    SHOPS.push({n:n+'自動車販売店',x:lp[0],z:lp[1]});
+  }
+}
+
+// ---------- 9. 車・通行料・UI ----------
+const KEYG='gh_geo_v2';
+let GS={};
+try{GS=JSON.parse(localStorage.getItem(KEYG)||'{}')||{};}catch(e){GS={};}
+const saveGS=()=>{try{localStorage.setItem(KEYG,JSON.stringify(GS));}catch(e){}};
 const carOwned=()=>!!GS.car;
 const PRICE=20000;
-
-// ---------- 14. 販売店パネルと状態表示 ----------
-let pyNow=0.66;
+const TOLL=300;
 
 const hud=document.createElement('div');
 hud.id='gex-hud';
 hud.style.cssText='position:fixed;left:8px;bottom:110px;z-index:8;background:rgba(22,32,44,.82);color:#eef5ff;font:700 12px/1.5 system-ui;padding:6px 10px;border-radius:10px;pointer-events:none;max-width:54vw;display:none';
 document.body.appendChild(hud);
 
-const shopPanel=document.createElement('div');
-shopPanel.id='gex-shop';
-shopPanel.style.cssText='position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:45;display:none;background:#f6f1e2;border:2px solid #6b7d6a;border-radius:12px;padding:10px 14px;color:#2c3f34;font:700 13px/1.6 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:88vw';
-document.body.appendChild(shopPanel);
-let shownShop=null;
+const panel=document.createElement('div');
+panel.id='gex-shop';
+panel.style.cssText='position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:45;display:none;background:#f6f1e2;border:2px solid #6b7d6a;border-radius:12px;padding:10px 14px;color:#2c3f34;font:700 13px/1.6 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:88vw';
+document.body.appendChild(panel);
+let shopShown=null;
 function renderShop(shop){
-  if(!shop){shopPanel.style.display='none';return;}
-  shopPanel.textContent='';
+  if(!shop){panel.style.display='none';return;}
+  panel.textContent='';
   const t=document.createElement('div');
-  t.textContent=shop.n+'（'+shop.road+'沿い）';
-  t.style.cssText='font:800 14px system-ui;margin-bottom:2px';
-  shopPanel.appendChild(t);
+  t.textContent=shop.n;
+  t.style.cssText='font:800 14px system-ui;margin-bottom:3px';
+  panel.appendChild(t);
   const info=document.createElement('div');
-  info.style.cssText='font:400 12px system-ui;color:#4b5f52;margin-bottom:6px';
-  if(carOwned())info.textContent='車はすでに所持しています。';
-  else info.textContent='車両価格 '+PRICE+'コイン（所持 '+(S.coins|0)+'コイン）／高速道路は有料です';
-  shopPanel.appendChild(info);
+  info.style.cssText='font:400 12px system-ui;color:#4b5f52;margin-bottom:7px';
+  info.textContent=carOwned()?'車を所持しています。':('車両価格 '+PRICE+'コイン（所持 '+(S.coins|0)+'コイン）');
+  panel.appendChild(info);
   if(!carOwned()){
     const buy=document.createElement('button');
     buy.className='btn';
@@ -495,81 +472,76 @@ function renderShop(shop){
     buy.addEventListener('click',ev=>{
       ev.preventDefault();ev.stopPropagation();
       if(carOwned())return;
-      if((S.coins|0)<PRICE){toast('コインが足りません（'+PRICE+'コイン必要）');return;}
-      S.coins-=PRICE;
-      GS.car=1;saveGeo();
+      if((S.coins|0)<PRICE){try{toast('コインが足りません（'+PRICE+'コイン必要）');}catch(e){}return;}
+      S.coins-=PRICE;GS.car=1;saveGS();
       try{sv();}catch(e){}
-      try{toast('車を購入しました。高速道路（有料）を使えます');}catch(e){}
+      try{toast('車を購入しました');}catch(e){}
       renderShop(shop);
     },{passive:false});
-    shopPanel.appendChild(buy);
+    panel.appendChild(buy);
   }
   const close=document.createElement('button');
   close.className='btn';
   close.textContent='閉じる';
   close.style.cssText='padding:8px 14px;border-radius:10px;border:2px solid #9aa79a;background:#eae6da;color:#3c4a40;font:700 13px system-ui';
-  close.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();shownShop=null;shopPanel.style.display='none';},{passive:false});
-  shopPanel.appendChild(close);
-  shopPanel.style.display='block';
+  close.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();shopShown=null;panel.style.display='none';},{passive:false});
+  panel.appendChild(close);
+  panel.style.display='block';
 }
 
-// ---------- 15. 状態の監視（移動処理には一切触れない） ----------
+// ---------- 10. 監視（移動処理には触れない） ----------
 let curExp=null;
-let lastCoins=-1;
 function watch(){
-  if(typeof MODE!=='undefined'&&MODE!=='map'){
-    if(hud.style.display!=='none')hud.style.display='none';
-    if(shopPanel.style.display==='block'){shownShop=null;shopPanel.style.display='none';}
-    return;
-  }
-  if(window.TITLE){if(hud.style.display!=='none')hud.style.display='none';return;}
   try{
+    const inMap=(typeof MODE==='undefined')||MODE==='map';
+    if(!inMap||window.TITLE){hud.style.display='none';if(panel.style.display==='block'){shopShown=null;panel.style.display='none';}return;}
     const x=WP.x,z=WP.z;
     let shop=null;
     for(let i=0;i<SHOPS.length;i++){
-      const sp=SHOPS[i];
-      const dx=sp.x-x,dz=sp.z-z;
-      if(dx<6&&dx>-6&&dz<6&&dz>-6&&(dx*dx+dz*dz)<20){shop=sp;break;}
+      const sp=SHOPS[i],dx=sp.x-x,dz=sp.z-z;
+      if(dx*dx+dz*dz<26){shop=sp;break;}
     }
-    if(shop!==shownShop){shownShop=shop;renderShop(shop);}
+    if(shop!==shopShown){shopShown=shop;renderShop(shop);}
     const ex=expAt(x,z);
-    if(ex&&carOwned()){
-      if(curExp!==ex.n){
-        if((S.coins|0)>=ex.toll){
-          S.coins-=ex.toll;curExp=ex.n;
-          try{sv();}catch(e){}
-          try{toast(ex.n+'に進入（通行料 '+ex.toll+'コイン）');}catch(e){}
-        }else{
-          curExp=ex.n;
-          try{toast(ex.n+'の通行料（'+ex.toll+'コイン）が足りません');}catch(e){}
-        }
+    if(ex&&carOwned()&&curExp!==ex){
+      curExp=ex;
+      if((S.coins|0)>=TOLL){
+        S.coins-=TOLL;
+        try{sv();}catch(e){}
+        try{toast('高速道路に進入（通行料 '+TOLL+'コイン）');}catch(e){}
+      }else{
+        try{toast('通行料 '+TOLL+'コインが足りません');}catch(e){}
       }
-    }else if(!ex){
-      curExp=null;
-    }
-    const el=mhAt(x,z);
-    const rd=ex?null:roadAt(x,z);
-    const rv=(ex||rd)?null:riverAt(x,z);
-    const tag=ex?ex.n:rd?rd.n:rv?rv.n+'（歩きにくい）':'';
-    hud.textContent='標高 '+Math.round(el.m)+'m'+(tag?'　'+tag:'')+(carOwned()?'　車あり':'');
+    }else if(!ex)curExp=null;
+    const h=Math.round(elevM(x,z));
+    let txt='標高 '+h+'m';
+    if(ex)txt+='　高速道路'+(carOwned()?'':'（車が必要）');
+    else if(roadAt(x,z))txt+='　国道沿い';
+    else if(riverAt(x,z))txt+='　河川沿い';
+    if(carOwned())txt+='　車あり';
+    hud.textContent=txt;
     if(hud.style.display!=='block')hud.style.display='block';
   }catch(e){}
 }
-setInterval(watch,200);
+setInterval(watch,250);
 
-// ---------- 16. 初回のご案内 ----------
-try{
-  if(!GS.notified){
-    GS.notified=1;saveGeo();
-    setTimeout(()=>{try{toast('地形を追加しました（標高・河川・国道・立体高速道路）');}catch(e){}},3000);
-  }
-}catch(e){}
+// ---------- 11. 足元の高さだけ地形に合わせる ----------
+const prevTick=window.worldTick;
+if(typeof prevTick==='function'){
+  window.worldTick=function(dt,t){
+    const r=prevTick.call(this,dt,t);
+    try{
+      if(pl&&!window.TITLE&&!(typeof RIDE!=='undefined'&&RIDE)){
+        pl.position.y+=HVIS(elevM(WP.x,WP.z));
+      }
+    }catch(e){}
+    return r;
+  };
+}
 
-window.GHX_GEO={
-  peaks:MTN,rivers:RIVER_W,roads:ROAD_W,expressways:EXP_W,
-  addMountain:addMountain,mhAt:mhAt,
-  shops:SHOPS,car:carOwned,buy:()=>{GS.car=1;saveGeo();}
-};
+window.GHX_GEO={elevM:elevM,grid:()=>({nx:G.nx,ny:G.ny,x0:G.x0,y0:G.y0,TS:TS,mask:G.mask,hf:G.hf}),roads:ROAD_W,rivers:RIVER_W,expressways:EXP_W,shops:SHOPS,car:carOwned,mapLL:mapLL};
+}
+initGeo();
 
 }catch(e){console.warn('ghx-geo: 初期化に失敗',e);}
 })();
