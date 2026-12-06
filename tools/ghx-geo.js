@@ -24,8 +24,10 @@ window.__GHXGEO=1;
 
 // ---------- 0. 座標系 ----------
 const S1=WS/10;                                    // 地図1単位 → ワールド単位
-const UKM=2.70;                                    // 1km → ワールド単位
-const HVIS=m=>m*0.0016;                            // 実標高(m) → ワールド高さ
+const K=WS/(3.5*Math.sqrt(10));                    // 地図の縮尺倍率（標準の面積比10倍 = 1）
+const UKM=2.70*K;                                  // 1km → ワールド単位
+const HK=Math.min(K,1.5);
+const HVIS=m=>m*0.0016*HK;                         // 実標高(m) → ワールド高さ（カメラの高さに合わせて上限あり）
 const BASE=0.44;                                   // 地形の基準面（既存の陸地板より下）
 const PLATE=0.70;                                  // 道路などを陸地板より上に置く高さ
 const GROUND=(h)=>Math.max(PLATE,BASE+HVIS(h));    // 地表の描画高さ
@@ -71,7 +73,8 @@ function smooth(pts,seg){
 }
 
 // ---------- 2. 陸地マスクと海岸距離 ----------
-const TS=window.__GHXGEO_TS||((typeof LITE==='function'&&LITE())?9:5);   // 地形の解像度（ワールド単位）
+const TSBASE=(typeof LITE==='function'&&LITE())?9:5;
+const TS=window.__GHXGEO_TS||TSBASE*K;             // 地形の解像度（ワールド単位・縮尺に追従）
 let G=null;                                        // {x0,y0,nx,ny,mask,cm,coast,hf}
 function buildGrid(){
   let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
@@ -105,7 +108,18 @@ function buildGrid(){
     if(j>0&&coast[k-nx]>d){coast[k-nx]=d;q[qt++]=k-nx;}
     if(j<ny-1&&coast[k+nx]>d){coast[k+nx]=d;q[qt++]=k+nx;}
   }
-  G={x0:x0,y0:y0,nx:nx,ny:ny,mask:mask,coast:coast,hf:new Float32Array((nx+1)*(ny+1))};
+  // 海セルから最寄りの陸地セル（道路を陸に寄せるため）
+  const org=new Int32Array(N).fill(-1),qo=new Int32Array(N);
+  let oh=0,ot=0;
+  for(let k=0;k<N;k++)if(mask[k]){org[k]=k;qo[ot++]=k;}
+  while(oh<ot){
+    const k=qo[oh++],i=k%nx,j=(k/nx)|0;
+    if(i>0&&org[k-1]<0){org[k-1]=org[k];qo[ot++]=k-1;}
+    if(i<nx-1&&org[k+1]<0){org[k+1]=org[k];qo[ot++]=k+1;}
+    if(j>0&&org[k-nx]<0){org[k-nx]=org[k];qo[ot++]=k-nx;}
+    if(j<ny-1&&org[k+nx]<0){org[k+nx]=org[k];qo[ot++]=k+nx;}
+  }
+  G={x0:x0,y0:y0,nx:nx,ny:ny,mask:mask,coast:coast,org:org,hf:new Float32Array((nx+1)*(ny+1))};
   buildHeights();
 }
 const cellIdx=(x,z)=>{
@@ -116,13 +130,14 @@ const cellIdx=(x,z)=>{
 const isLand=(x,z)=>{const k=cellIdx(x,z);return k<0?false:G.mask[k]===1;};
 function snapLand(x,z){
   if(isLand(x,z))return [x,z];
-  for(let r=1;r<=4;r++){
-    for(let a=0;a<8;a++){
-      const th=a/8*Math.PI*2,nx=x+Math.cos(th)*r*TS,nz=z+Math.sin(th)*r*TS;
-      if(isLand(nx,nz))return [nx,nz];
-    }
-  }
-  return null;
+  const k=cellIdx(x,z);
+  if(k<0)return null;
+  const o=G.org[k];
+  if(o<0)return null;
+  const i=o%G.nx,j=(o/G.nx)|0;
+  const px=G.x0+(i+0.5)*TS,pz=-(G.y0+(j+0.5)*TS);
+  if(Math.abs(px-x)>TS*14||Math.abs(pz-z)>TS*14)return null;
+  return [px,pz];
 }
 function coastKm(x,z){
   const k=cellIdx(x,z);if(k<0)return 0;
@@ -210,7 +225,7 @@ const hyps=m=>{
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
     if(!on(i,j))continue;
     const h=Math.max(hf[j*W+i],hf[j*W+i+1],hf[(j+1)*W+i],hf[(j+1)*W+i+1]);
-    if(HVIS(h)<0.06)continue;
+    if(HVIS(h)<0.06*HK)continue;
     count++;
   }
   const pos=new Float32Array(count*18),col=new Float32Array(count*18);
@@ -225,7 +240,7 @@ const hyps=m=>{
   for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
     if(!on(i,j))continue;
     const h00=hf[j*W+i],h10=hf[j*W+i+1],h01=hf[(j+1)*W+i],h11=hf[(j+1)*W+i+1];
-    if(HVIS(Math.max(h00,h10,h01,h11))<0.06)continue;
+    if(HVIS(Math.max(h00,h10,h01,h11))<0.06*HK)continue;
     const X0=x0+i*TS,X1=X0+TS,Z0=y0+j*TS,Z1=Z0+TS;
     const A=[X0,BASE+HVIS(h00),-Z0],B=[X1,BASE+HVIS(h10),-Z0],
           C=[X0,BASE+HVIS(h01),-Z1],Dp=[X1,BASE+HVIS(h11),-Z1];
@@ -257,6 +272,20 @@ try{
     }
   }
 }catch(e){}
+
+// 折れ線を一定間隔で再サンプル（地形に沿わせるため）
+function resample(P,step){
+  if(P.length<2)return P.slice();
+  const out=[P[0]];
+  for(let i=1;i<P.length;i++){
+    const a=out[out.length-1],b=P[i];
+    const d=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if(d<1e-6)continue;
+    const n=Math.max(1,Math.round(d/step));
+    for(let k=1;k<=n;k++)out.push([a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n]);
+  }
+  return out;
+}
 
 // ---------- 5. 道路・河川・高速のリボン ----------
 const GPOS=[],GCOL=[];
@@ -296,47 +325,80 @@ const yRiver=(p)=>GROUND(elevM(p[0],p[1]))+0.045;
 const yDeck=(p)=>GROUND(elevM(p[0],p[1]))+2.6;
 
 const RIVER_W=[],ROAD_W=[],EXP_W=[];
-// 河川
+const LITEF=(typeof LITE==='function'&&LITE());
+const STEP=(LITEF?9.0:6.0)*Math.max(1,K*0.8);   // 地形に沿わせる間隔（縮尺に追従）
+// 河川（淡い青。太くしない）
 for(const R of D.rivers){
-  const P=smooth(R.map(p=>wpos(p[0],p[1])),4);
+  const P=resample(smooth(R.map(p=>wpos(p[0],p[1])),4),STEP);
   if(P.length<2)continue;
   RIVER_W.push({P:P});
-  ribbon(P,1.5,yRiver,0.24,0.50,0.74);
-  ribbon(P,0.68,yRiver,0.44,0.70,0.90);
+  ribbon(P,0.95,yRiver,0.30,0.46,0.58);
+  ribbon(P,0.45,yRiver,0.42,0.60,0.72);
 }
-// 国道
+// 国道（灰色の舗装＋細い白線。原色は使わない）
+//   同じ道を何路線も重ねて描かないよう、区間を一度だけ引く。
+const SEGQ=1.6*K;
+const SEEN=new Set();
+const segKey=(a,b)=>{
+  const ax=Math.round(a[0]/SEGQ),az=Math.round(a[1]/SEGQ);
+  const bx=Math.round(b[0]/SEGQ),bz=Math.round(b[1]/SEGQ);
+  return (ax<bx||(ax===bx&&az<=bz))?ax+','+az+','+bx+','+bz:bx+','+bz+','+ax+','+az;
+};
+const ROADPTS=[];
 for(const R of D.roads){
-  const P=smooth(R.map(p=>snapLand.apply(null,wpos(p[0],p[1]))||wpos(p[0],p[1])),4);
+  const P=resample(smooth(R.map(p=>wpos(p[0],p[1])),3),STEP).map(p=>snapLand(p[0],p[1])||p);
   if(P.length<2)continue;
   ROAD_W.push({P:P});
-  ribbon(P,0.95,yRoad,0.55,0.36,0.16);
-  ribbon(P,0.7,yRoad,0.93,0.70,0.34);
-  ribbon(P,0.075,yRoad,1.0,0.97,0.86);
+  let run=[];
+  for(let i=0;i<P.length-1;i++){
+    const a=P[i],b=P[i+1];
+    if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-6)continue;
+    const k=segKey(a,b);
+    if(SEEN.has(k)){ if(run.length>1)ROADPTS.push(run); run=[]; continue; }
+    SEEN.add(k);
+    if(!run.length)run.push(a);
+    run.push(b);
+  }
+  if(run.length>1)ROADPTS.push(run);
+}
+for(const P of ROADPTS)ribbon(P,0.55,yRoad,0.36,0.36,0.35);
+// 主要路線の中央破線
+{
+  const byLen=ROADPTS.map((P,i)=>[i,P.length]).sort((a,b)=>b[1]-a[1]);
+  const nD=LITEF?24:80;
+  for(let t=0;t<Math.min(nD,byLen.length);t++){
+    const P=ROADPTS[byLen[t][0]];
+    for(let i=0;i<P.length-3;i+=6){
+      ribbon([P[i],P[i+2]],0.045,(p)=>GROUND(elevM(p[0],p[1]))+0.05,0.74,0.74,0.70);
+    }
+  }
 }
 // 高速道路（立体）
+let ei=0;
 for(const E of D.expw){
-  const P=smooth(E.map(p=>snapLand.apply(null,wpos(p[0],p[1]))||wpos(p[0],p[1])),4);
+  const pts=E.p||E;
+  const P=resample(smooth(pts.map(p=>wpos(p[0],p[1])),3),STEP*1.6).map(p=>snapLand(p[0],p[1])||p);
   if(P.length<2)continue;
-  EXP_W.push({P:P});
-  ribbon(P,2.5,(p)=>GROUND(elevM(p[0],p[1]))+0.03,0.10,0.13,0.16);   // 接地部
-  ribbon(P,1.9,yDeck,0.31,0.35,0.40);
-  ribbon(P,1.62,yDeck,0.48,0.52,0.57);
-  ribbon(P,0.08,(p)=>yDeck(p)+0.02,0.96,0.96,0.92);
-  walls(P,1.9,yDeck,(p)=>yDeck(p)+0.55,0.20,0.23,0.27);
+  EXP_W.push({P:P,n:E.n||'高速道路'});
+  ribbon(P,1.35,yDeck,0.28,0.30,0.32);
+  ribbon(P,1.1,yDeck,0.38,0.40,0.43);
+  ribbon(P,0.05,(p)=>yDeck(p)+0.02,0.78,0.79,0.76);
+  walls(P,1.35,yDeck,(p)=>yDeck(p)+0.35,0.22,0.24,0.26);
   // 橋脚
   let acc=0;
   for(let i=1;i<P.length;i++){
     acc+=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]);
-    if(acc<14)continue;
+    if(acc<16)continue;
     acc=0;
-    const a=P[i],g0=GROUND(elevM(a[0],a[1]))+0.02,top=yDeck(a),w=0.55;
+    const a=P[i],g0=GROUND(elevM(a[0],a[1]))+0.02,top=yDeck(a),w=0.5;
     const q=[[a[0]-w,a[1]-w],[a[0]+w,a[1]-w],[a[0]+w,a[1]+w],[a[0]-w,a[1]+w]];
-    for(let s=0;s<4;s++){
-      const p1=q[s],p2=q[(s+1)%4];
+    for(let s2=0;s2<4;s2++){
+      const p1=q[s2],p2=q[(s2+1)%4];
       tri([p1[0],g0,p1[1]],[p2[0],g0,p2[1]],[p2[0],top,p2[1]],0.40,0.43,0.47);
       tri([p1[0],g0,p1[1]],[p2[0],top,p2[1]],[p1[0],top,p1[1]],0.40,0.43,0.47);
     }
   }
+  ei++;
 }
 {
   const geo=new T.BufferGeometry();
@@ -360,9 +422,10 @@ for(const p of D.peaks){
   const q=wpos(p[0],p[1]);
   addLabel(p[2]+'m',q[0],q[1],GROUND(p[2])+1.6,3.0);
 }
-for(const e of EXP_W){
+for(let i=0;i<Math.min(EXP_W.length,16);i++){
+  const e=EXP_W[i];
   const m=e.P[(e.P.length*0.5)|0];
-  addLabel('高速道路',m[0],m[1],yDeck(m)+2.4,4.4);
+  addLabel(e.n||'高速道路',m[0],m[1],yDeck(m)+2.4,4.4);
 }
 
 // ---------- 7. 位置判定 ----------
@@ -384,8 +447,29 @@ function nearest(list,px,pz,tol){
   }
   return best;
 }
+// 国道は本数が多いので、近くの路線だけを見るための索引を作る
+const RC=new Map(),RCS=200;
+for(const r of ROAD_W){
+  const done=new Set();
+  for(const p of r.P){
+    const k=Math.floor(p[0]/RCS)+','+Math.floor(p[1]/RCS);
+    if(done.has(k))continue;
+    done.add(k);
+    let a=RC.get(k);
+    if(!a){a=[];RC.set(k,a);}
+    a.push(r);
+  }
+}
+function nearRoads(x,z){
+  const cx=Math.floor(x/RCS),cz=Math.floor(z/RCS),out=[];
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+    const a=RC.get((cx+i)+','+(cz+j));
+    if(a)for(const r of a)out.push(r);
+  }
+  return out;
+}
 const expAt=(x,z)=>nearest(EXP_W,x,z,3.0);
-const roadAt=(x,z)=>nearest(ROAD_W,x,z,1.8);
+const roadAt=(x,z)=>nearest(nearRoads(x,z),x,z,1.8);
 const riverAt=(x,z)=>nearest(RIVER_W,x,z,1.7);
 
 // ---------- 8. 車販売店（国道沿い） ----------
